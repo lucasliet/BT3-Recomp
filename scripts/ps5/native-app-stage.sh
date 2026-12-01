@@ -151,8 +151,13 @@ if [[ -n "${PS5_APP_FILES:-}" ]]; then
 fi
 if [[ -n "${PS5_DIST_DIR:-}" ]]; then
     mkdir -p "$PS5_DIST_DIR"
+    # data/ holds the user's game files (scripts/ps5/stage-game-data.sh); it survives a restage.
+    kept_data="$PS5_DIST_DIR/.$TITLE_ID.data"
+    rm -rf "$kept_data"
+    [[ -d "$PS5_DIST_DIR/$TITLE_ID/data" ]] && mv "$PS5_DIST_DIR/$TITLE_ID/data" "$kept_data"
     rm -rf "${PS5_DIST_DIR:?}/$TITLE_ID"
     cp -a "$dist" "$PS5_DIST_DIR/$TITLE_ID"
+    [[ -d "$kept_data" ]] && mv "$kept_data" "$PS5_DIST_DIR/$TITLE_ID/data"
     cp "$APP/dist/$TITLE_ID.zip" "$PS5_DIST_DIR/${PS5_DIST_ZIP:-$TITLE_ID.zip}"
     dist="$PS5_DIST_DIR/$TITLE_ID"
 fi
