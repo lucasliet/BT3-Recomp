@@ -15,6 +15,7 @@ extern "C" int ps2xSchedTraceOn();               // PS2X_SCHEDTRACE window (defi
 #if !defined(MAP_NORESERVE)
 #define MAP_NORESERVE 0   // [ps5] FreeBSD has no MAP_NORESERVE; anonymous pages are committed on first touch anyway
 #endif
+#include <cerrno>
 #include <csignal>
 #include <unistd.h>
 #include <execinfo.h>
@@ -2390,13 +2391,21 @@ static void iopWdHandler(int)
 static uint8_t *iopGuestSpace(size_t &sizeOut)
 {
 #if !defined(_WIN32)
+    static size_t s_size = 0xC0000000ull;
     static uint8_t *s = []() -> uint8_t * {
-        const size_t n = 0xC0000000ull;
-        void *p = ::mmap(nullptr, n, PROT_READ | PROT_WRITE,
+        void *p = ::mmap(nullptr, s_size, PROT_READ | PROT_WRITE,
                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (p != MAP_FAILED) return static_cast<uint8_t *>(p);
+        // [ps5] A host that will not hand out a 3 GiB sparse reservation (a console title's address
+        // budget) gets the 256 MiB space the Windows build has always run with.
+        const size_t wanted = s_size;
+        s_size = 256u * 1024u * 1024u;
+        p = ::mmap(nullptr, s_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        std::fprintf(stderr, "[iop] %zu-byte guest space reservation failed (errno %d); 256 MiB fallback %s\n",
+                     wanted, errno, p == MAP_FAILED ? "FAILED too" : "mapped");
         return p == MAP_FAILED ? nullptr : static_cast<uint8_t *>(p);
     }();
-    sizeOut = 0xC0000000ull;
+    sizeOut = s_size;
     return s;
 #else
     static std::vector<uint8_t> s(256u * 1024u * 1024u, 0u);
