@@ -171,7 +171,7 @@ Estimativas minhas, em ritmo de projeto pessoal. Elas são inferência, não med
 
 | Risco | Impacto | Mitigação |
 |---|---|---|
-| Upstream em alpha, renderer mudando | Alto | Fixar commit; propor o target PS5 upstream em vez de manter fork; isolar as mudanças em arquivos `ps5_*` |
+| Upstream em alpha, renderer mudando | Alto | Fixar commit (`e22a34b`); o fork é só ponto de partida, sem sincronia com o upstream; isolar as mudanças em arquivos `ps5_*` e atrás de `__PS5__` |
 | ps5-opengl experimental, com fallbacks para CPU | Alto | Medir cedo na fase 3; render a 1080p e scale 1x; depois avaliar Vulkan |
 | Núcleos disponíveis para homebrew (inferência, não confirmado) | Médio | Medir na fase 4; o projeto já precisa de 4c/8t |
 | `ucontext` e outras APIs ausentes na libc do SDK | Médio | Corrotina asm do BattleShip; shims por `--wrap` |

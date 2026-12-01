@@ -13,7 +13,8 @@ mandar PRs para lá.
   o que falta construir, fases e riscos. Escrito antes da decisão acima, então a mitigação
   "propor o target PS5 upstream" da tabela de riscos não vale mais: as mudanças continuam
   isoladas em arquivos `ps5_*`, mas ficam aqui.
-- [CHECKLIST.md](CHECKLIST.md): próximos passos das fases 0 e 1.
+- [CHECKLIST.md](CHECKLIST.md): passos das fases 0 e 1.
+- [fase1-resultado.md](fase1-resultado.md): o que o spike sem a ISO encontrou e corrigiu.
 
 ## O que já está no repositório
 
@@ -32,18 +33,20 @@ mandar PRs para lá.
 | `ps2xRuntime/src/platform/ps5/` | Shims: caminhos (`lstat`/`getcwd`/`realpath`), listagem sem `opendir`, pilha mínima de thread, heap do ps5-opengl, libc faltante, trace de boot, troca de contexto x86-64 em asm | BattleShip-Remix (MIT), adaptados |
 
 Opção nova no desktop: `PS2X_ENABLE_FFMPEG` (padrão `ON`, nada muda no build de PC). Com `OFF`, o alvo
-`ffmpeg` fica vazio e define `PS2X_NO_FFMPEG`, que os três arquivos que usam FFmpeg ainda precisam respeitar.
+`ffmpeg` fica vazio e define `PS2X_NO_FFMPEG`, que os três arquivos que usam FFmpeg respeitam.
 
-Nada disso foi compilado para o PS5 ainda. É a base para a fase 1.
+## Estado
 
-## O que ficou de fora, por enquanto
+A fase 1 sem a ISO está em [fase1-resultado.md](fase1-resultado.md): o `ps2_runtime` compila para o
+PS5, com fibers em asm, listagem de pastas sem `opendir`, FFmpeg, netplay e mods desligados.
 
-- **Glue das fibers:** `ps5_coroutine_x86_64.S` está aqui, mas `ps2_fiber.cpp` ainda usa `ucontext`
-  (inclusive no snapshot de rollback). Trocar é trabalho da fase 2, depois que a fase 1 disser se a
-  libc do SDK tem `ucontext`.
-- **rcheevos e netplay:** continuam no build. O rcheevos é C puro e deve compilar; desligar exige
-  mexer no código. Netplay entra na lista da fase 1.
-- **Alvo de staging do title** (`eboot.bin`): depende de o runtime linkar. Os scripts e o title ID
+Para testar as fibers asm no PC: `scripts/ps5/test-fiber-asm.sh` (host x86-64).
+
+Ainda falta:
+
+- **Código do jogo:** gerar `games/bt3/work/` com a ISO e compilar o `ps2EntryRunner` para o PS5.
+- **ps5-opengl de verdade:** `scripts/ps5/build-gl-sdk.sh` na sua máquina.
+- **Alvo de staging do title** (`eboot.bin`): depende de o runner linkar. Os scripts e o title ID
   provisório (`PPSA99265`) já estão no lugar.
 - **Shims só do Smash:** HTTP/updater, extração de assets pelo Torch, botão de menu, notificações e
   trace de crash do BattleShip não vieram, porque dependem do código do Remix.
