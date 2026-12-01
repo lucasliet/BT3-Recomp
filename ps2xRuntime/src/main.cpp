@@ -36,8 +36,26 @@ extern "C" void ps2xWinHostInfo();             // ps2_win_timer.cpp: [host] cpu 
 #include <mach-o/dyld.h>
 #endif
 
+#if defined(__PS5__)
+extern "C" void ps5_boot_trace(const char *step);   // src/platform/ps5/ps5_boot_trace.c
+#endif
+
 namespace
 {
+    /**
+     * Leaves a boot breadcrumb where a build without a console can still be diagnosed: boot.txt in
+     * the PS5 title folder, written unbuffered. A no-op on the desktop, which has stderr.
+     * @param step short label of the step reached
+     */
+    void bootStep(const char *step)
+    {
+#if defined(__PS5__)
+        ps5_boot_trace(step);
+#else
+        (void)step;
+#endif
+    }
+
     void setupTerminateLogger() // to help on release build crashs
     {
         std::set_terminate([]()
@@ -137,6 +155,13 @@ namespace
         {
             std::cout << "Using argv boot path" << std::endl;
             return std::filesystem::path(argv[1]);
+        }
+        // The front-end already takes its default from this variable; with the front-end out
+        // (PS2X_NOFRONTEND, the PS5 title) it names the ELF to boot directly.
+        if (const char *bootElf = std::getenv("PS2X_DEFAULT_BOOT_ELF"); bootElf && bootElf[0] != '\0')
+        {
+            std::cout << "Using PS2X_DEFAULT_BOOT_ELF boot path" << std::endl;
+            return std::filesystem::path(bootElf);
         }
 #if defined(PS2X_DEFAULT_BOOT_ELF)
         std::cout << "Using default boot file" << std::endl;
@@ -570,6 +595,7 @@ int main(int argc, char *argv[])
     std::signal(SIGINT, ps2xGsRecordOnSignal);
     std::signal(SIGTERM, ps2xGsRecordOnSignal);
     setupTerminateLogger();
+    bootStep("main entered");
     ps2xFiberSelfTest();   // [fibers] PS2X_FIBERTEST=1: prove the primitive on this toolchain
 
     // ---- BT3 defaults ----------------------------------------------------------
@@ -767,11 +793,14 @@ int main(int argc, char *argv[])
             },
             &settingsOverlay);
 #endif
+        bootStep("runtime initialize (window, GL context, audio)");
         if (!runtime.initialize(windowTitle.c_str()))
         {
             std::cerr << "Failed to initialize BT3 runtime" << std::endl;
+            bootStep("FAILED: runtime initialize");
             return 1;
         }
+        bootStep("runtime initialized");
         std::fprintf(stderr, "[boot] start -> runtime init: %.1f ms\n",
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_boot).count());
 
@@ -781,8 +810,10 @@ int main(int argc, char *argv[])
         if (!runtime.loadELF(filePathStr))
         {
             std::cerr << "Failed to load ELF file: " << filePathStr << std::endl;
+            bootStep("FAILED: load guest ELF (see logs/bt3.log for the path)");
             return 1;
         }
+        bootStep("guest ELF loaded, entering the run loop");
         std::fprintf(stderr, "[boot] start -> ELF loaded: %.1f ms\n",
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_boot).count());
 
@@ -798,6 +829,7 @@ int main(int argc, char *argv[])
         }
 
         runtime.run();
+        bootStep("run loop ended");
 
 #ifdef _DEBUG
         ps2_log::print_saved_location();
@@ -809,10 +841,12 @@ int main(int argc, char *argv[])
     catch (const std::exception &e)
     {
         std::cerr << "[main] fatal exception: " << e.what() << std::endl;
+        bootStep("FAILED: fatal exception (see logs/bt3.log)");
     }
     catch (...)
     {
         std::cerr << "[main] fatal exception: unknown" << std::endl;
+        bootStep("FAILED: unknown fatal exception");
     }
 
     std::cout.flush();

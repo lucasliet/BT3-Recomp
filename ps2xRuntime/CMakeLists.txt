@@ -208,6 +208,9 @@ else()
         if(PS2X_IS_PS5)
             # The PS5 port of SDL2 (ps5-payload-dev, ScePad/SceAudioOut), built by scripts/ps5/build-gl-sdk.sh.
             find_package(SDL2 CONFIG REQUIRED)
+            # The runner is linked with `ld.lld -r`; the GL archive and the system stub libraries SDL2
+            # lists (PS5OpenGLCore33, ScePad, SceUserService, SceSystemService) join at title staging.
+            set_target_properties(SDL2::SDL2-static PROPERTIES INTERFACE_LINK_LIBRARIES "")
         else()
         FetchContent_Declare(
             SDL2
@@ -1218,6 +1221,7 @@ if(NOT PS2X_IS_VITA)
             target_link_libraries(ps2EntryRunner PRIVATE ps2x_archive_x)
             message(STATUS "[frontend] in-process archive support: ON (libarchive + liblzma + zlib)")
         else()
+            list(APPEND PS2X_FRONTEND_SOURCES src/frontend/archive_x_none.cpp)
             message(STATUS "[frontend] in-process archive support: OFF (compressed dumps/packs disabled)")
         endif()
         target_sources(ps2EntryRunner PRIVATE ${PS2X_FRONTEND_SOURCES})

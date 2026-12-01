@@ -8,6 +8,8 @@
 
 #include <dlfcn.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <time.h>
@@ -78,6 +80,30 @@ int dladdr(const void *address, Dl_info *info) {
     (void)address;
     (void)info;
     return 0;
+}
+
+/**
+ * backtrace_symbols is missing from the title's libc (backtrace itself is there). The title has no
+ * symbol table to resolve against, so each frame is its address, for addr2line on the PC.
+ * @param addresses frames filled by backtrace
+ * @param frames number of frames
+ * @return one malloc'd block the caller frees: one string pointer per frame followed by the strings, or NULL
+ */
+char **backtrace_symbols(void *const *addresses, size_t frames) {
+    enum { kFrameTextSize = 2 + 2 * sizeof(void *) + 1 };
+    if (addresses == NULL || frames == 0) {
+        return NULL;
+    }
+    char **symbols = malloc(frames * (sizeof(char *) + kFrameTextSize));
+    if (symbols == NULL) {
+        return NULL;
+    }
+    char *text = (char *)(symbols + frames);
+    for (size_t i = 0; i < frames; ++i) {
+        symbols[i] = text + i * kFrameTextSize;
+        snprintf(symbols[i], kFrameTextSize, "%p", addresses[i]);
+    }
+    return symbols;
 }
 
 /**

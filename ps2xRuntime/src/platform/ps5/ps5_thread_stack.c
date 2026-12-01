@@ -13,7 +13,9 @@
 int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attributes, void *(*start)(void *),
                           void *argument);
 
-static const size_t kMinimumStackSize = 2u * 1024u * 1024u;
+/* 8 MiB is the Linux default the game is validated with: guest threads run recompiled code with deep
+ * call chains (the desktop Windows build reserves even more through /STACK). */
+static const size_t kMinimumStackSize = 8u * 1024u * 1024u;
 
 /**
  * Creates a thread with the caller's attributes, raising the stack to kMinimumStackSize when the

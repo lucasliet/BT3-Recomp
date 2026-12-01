@@ -38,6 +38,6 @@
   },
   "python": {
     "version": "3.14",
-    "packages": ["meson==1.10.1", "mako", "pyyaml", "packaging", "ninja"]
+    "packages": ["meson==1.10.1", "mako", "pyyaml", "packaging", "ninja", "pillow"]
   }
 }
