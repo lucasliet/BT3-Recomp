@@ -34,6 +34,7 @@ BT3-Recomp is **GPL-3.0** (see [`LICENSE`](LICENSE)). Because it is built on
 | paraLLEl-GS (Vulkan GS backend, when built in) | LGPL-3.0-or-later | https://github.com/Arntzen-Software/parallel-gs |
 | raylib (vendored in `ps2xRuntime/third_party/bt3gl`) | zlib | https://www.raylib.com |
 | rcheevos (vendored in `ps2xRuntime/third_party/rcheevos`) | MIT | https://github.com/RetroAchievements/rcheevos |
+| BattleShip-Remix PS5 layer (adapted in `cmake/toolchains/PS5.cmake`, `cmake/platforms/`, `scripts/ps5/`, `ps2xRuntime/src/platform/ps5/`; license text in `ps2xRuntime/src/platform/ps5/LICENSE-BattleShip-Remix.txt`) | MIT | https://github.com/lucasliet/BattleShip-remix |
 
 ## Bundled assets
 
