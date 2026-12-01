@@ -1,6 +1,7 @@
 #include "Common.h"
 #include "MPEG.h"
 
+#if !defined(PS2X_NO_FFMPEG)
 extern "C"
 {
 #include <libavcodec/avcodec.h>
@@ -8,6 +9,7 @@ extern "C"
 #include <libavutil/log.h>
 #include <libswscale/swscale.h>
 }
+#endif
 
 #include <chrono>
 #include <condition_variable>
@@ -43,6 +45,7 @@ namespace ps2_stubs
             std::vector<uint8_t> rgba;
         };
 
+#if !defined(PS2X_NO_FFMPEG)
         std::string ffmpegErrorString(int err)
         {
             std::array<char, AV_ERROR_MAX_STRING_SIZE> buffer{};
@@ -431,6 +434,18 @@ namespace ps2_stubs
             bool m_drained = false;
             bool m_seenKeyframe = false;
         };
+#else
+        // [ps5] Built without FFmpeg (PS2X_ENABLE_FFMPEG=OFF): a decoder that accepts the stream and
+        // never yields a picture, so the movie runs into the no-frame path below instead of the
+        // decoder-failure resync loop.
+        class MpegFfmpegDecoder
+        {
+        public:
+            bool feed(const uint8_t *, size_t, std::deque<MpegDecodedFrame> &) { return true; }
+            bool flush(std::deque<MpegDecodedFrame> &) { return true; }
+            void reset() {}
+        };
+#endif
 
         struct MpegRegisteredCallback
         {

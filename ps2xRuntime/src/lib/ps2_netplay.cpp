@@ -404,6 +404,12 @@ static void autoStartReset();
 static bool netStart(const char *conn, int listenPort, int player)
 {
     netEnvDefaults();
+#if defined(__PS5__)
+    // [ps5] netplay stays off on the PS5 for now: the sockets compile against the SDK, but hosting,
+    // joining and the state sync are untested there. Every session start goes through here.
+    std::fprintf(stderr, "[netplay] not available on the PS5 build\n");
+    return false;
+#endif
     if (g.active) { std::fprintf(stderr, "[netplay] already connected\n"); return false; }
     const bool syncWanted = g.syncOn;
     g.syncOn = syncWanted && g.rbWindow != 0u;   // [statesync] needs the frame-boundary controller

@@ -12,6 +12,9 @@ extern "C" int ps2xSchedTraceOn();               // PS2X_SCHEDTRACE window (defi
 #include <dlfcn.h>
 #include <link.h>
 #include <sys/mman.h>   // [r3000] sparse IOP guest address space
+#if !defined(MAP_NORESERVE)
+#define MAP_NORESERVE 0   // [ps5] FreeBSD has no MAP_NORESERVE; anonymous pages are committed on first touch anyway
+#endif
 #include <csignal>
 #include <unistd.h>
 #include <execinfo.h>
@@ -6506,7 +6509,7 @@ static std::string ps2xBuildId()
 {
     static std::string s_id;
     if (!s_id.empty()) return s_id;
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__PS5__)   // [ps5] no ElfW/NT_GNU_BUILD_ID in the SDK headers
     dl_iterate_phdr([](struct dl_phdr_info *info, size_t, void *out) -> int
     {
         std::string &id = *static_cast<std::string *>(out);

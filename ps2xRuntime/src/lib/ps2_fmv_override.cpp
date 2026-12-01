@@ -1,4 +1,16 @@
 #include "runtime/ps2_fmv_override.h"
+
+#if defined(PS2X_NO_FFMPEG)
+// [ps5] Build without FFmpeg (PS5): there is no decoder for the injected 4K opening, so the override
+// stays off and the native opening (PSS/ADX) is kept. The public API is the same.
+namespace ps2x_fmv
+{
+bool enabled() { return false; }
+std::string videoPath() { return std::string(); }
+std::string packAsset(const char *) { return std::string(); }
+bool tick(bool, FmvOverrideFrame &) { return false; }
+} // namespace ps2x_fmv
+#else
 #include "runtime/ps2_gs_pgs.h"            // [fmvoverride] temporarily drop pack mode during the movie
 #include "runtime/ps2_gs_gpu_renderer.h"   // [fmvoverride] GsGpuRenderer::texPackEnabled()
 
@@ -491,3 +503,4 @@ bool tick(bool movieActive, FmvOverrideFrame &out)
     return true;
 }
 } // namespace ps2x_fmv
+#endif // PS2X_NO_FFMPEG

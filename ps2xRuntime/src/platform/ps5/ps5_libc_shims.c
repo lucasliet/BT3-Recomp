@@ -7,6 +7,8 @@
 #ifdef __PS5__
 
 #include <dlfcn.h>
+#include <stddef.h>
+#include <string.h>
 #include <stdint.h>
 #include <time.h>
 
@@ -76,6 +78,32 @@ int dladdr(const void *address, Dl_info *info) {
     (void)address;
     (void)info;
     return 0;
+}
+
+/**
+ * memmem is a GNU/BSD extension the SDK libc leaves out; the runtime uses it to find byte patterns.
+ * @return the first occurrence of needle in haystack, or NULL
+ */
+void *memmem(const void *haystack, size_t haystackLen, const void *needle, size_t needleLen) {
+    if (needleLen == 0) {
+        return (void *)haystack;
+    }
+    if (haystackLen < needleLen) {
+        return NULL;
+    }
+    const unsigned char *h = (const unsigned char *)haystack;
+    const unsigned char *n = (const unsigned char *)needle;
+    const unsigned char *last = h + (haystackLen - needleLen);
+    for (const unsigned char *p = h; p <= last; ++p) {
+        p = memchr(p, n[0], (size_t)(last - p) + 1);
+        if (p == NULL) {
+            return NULL;
+        }
+        if (memcmp(p, n, needleLen) == 0) {
+            return (void *)p;
+        }
+    }
+    return NULL;
 }
 
 #endif

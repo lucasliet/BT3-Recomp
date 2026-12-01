@@ -1056,6 +1056,12 @@ void PS2Memory::write16(uint32_t address, uint16_t value)
 // the kick stream, so a game thread running ahead flips the display before the worker has even published the frame.
 // Carry it through the kick queue: the worker applies the flip latch in stream order.
 extern "C" void ps2xSeamFlipStamp(unsigned long long gameFrame, unsigned long long fightTick);   // [fighttick] ps2_seamgs.cpp
+#if !defined(PS2X_HAVE_SEAMVK)
+// [ps5] without the engine seam (seamvk off: PS5, or no Granite) ps2_seamgs.cpp is not built, so the
+// two stream markers it defines have nothing to stamp. No-ops keep the flip and fight-tick paths linking.
+extern "C" void ps2xSeamFlipStamp(unsigned long long, unsigned long long) {}
+extern "C" void ps2xSeamTickMark(unsigned long long) {}
+#endif
 extern std::atomic<uint64_t> g_bt3FrameCount;   // game_overrides.cpp
 uint64_t ps2FightTicks();   // ps2_stepcensus.cpp
 static void ps2xDispFlipInStream(PS2Memory *mem, uint64_t dispfb)
@@ -2575,6 +2581,8 @@ void PS2Memory::stage2Loop()
 #if !defined(_WIN32)
 #if defined(__APPLE__)
     pthread_setname_np("GsThread");   // macOS names the current thread
+#elif defined(__PS5__)
+    // [ps5] the SDK libc has no pthread_setname_np; the name only helps perf/top, so skip it.
 #else
     pthread_setname_np(pthread_self(), "GsThread");   // visible to perf/top
 #endif

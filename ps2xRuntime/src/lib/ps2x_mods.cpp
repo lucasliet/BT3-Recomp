@@ -85,6 +85,11 @@ namespace
 void ps2xModsInstall(PS2Runtime &runtime)
 {
     static bool s_done = false; if (s_done) return; s_done = true;
+#if defined(__PS5__)
+    // [ps5] a title cannot dlopen loose .so files, so native mods stay off on the PS5.
+    (void)runtime;
+    return;
+#endif
     g_api.size = sizeof(Ps2xModApi); g_api.version = PS2X_MOD_API_VERSION; g_api.runtime = &runtime; g_api.ramSize = PS2_RAM_SIZE;
     g_api.replaceFunction = &apiReplace; g_api.lookupFunction = &apiLookup; g_api.hasFunction = &apiHas; g_api.stopRequested = &apiStop;
     g_api.frameCount = &apiFrame; g_api.secondsSinceBoot = &apiSeconds; g_api.exeDir = &exeDirC; g_api.livePadButtons = &apiPad; g_api.log = &apiLog;
