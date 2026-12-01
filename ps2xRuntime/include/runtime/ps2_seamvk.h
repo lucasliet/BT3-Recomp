@@ -15,10 +15,8 @@
 
 namespace seamvk
 {
-#if defined(PS2X_HAVE_SEAMVK)
-    bool on();
-    void configure(bool enable);   // [nativeopt] settings: renderer = "native" (ignored once PS2X_SEAMVK is set in the environment)
-    void requestDump();   // [dumpkey] dump the next rendered frame (draw list, targets, textures under PS2X_SEAMVK_TEXDUMP)
+    // The packet layouts below are plain data the seam writes whether or not the Vulkan renderer is
+    // built ([ps5] a build without Granite, like the PS5 one, still compiles ps2_seammesh.cpp).
 
     // std140 mirror of the seam vertex shader's Consts block: 30 vec4.
     struct Consts
@@ -48,6 +46,11 @@ namespace seamvk
     // which applies its register writes but draws the preceding 'SVKD' mesh instead of its vertices.
     struct HostGifHeader { uint32_t magic, size; };
     static constexpr uint32_t kHostGifMagic = 0x474B5653u;   // 'SVKG'
+
+#if defined(PS2X_HAVE_SEAMVK)
+    bool on();
+    void configure(bool enable);   // [nativeopt] settings: renderer = "native" (ignored once PS2X_SEAMVK is set in the environment)
+    void requestDump();   // [dumpkey] dump the next rendered frame (draw list, targets, textures under PS2X_SEAMVK_TEXDUMP)
 
     // GS thread, from the arbiter, in stream order.
     void onGifPacket(uint8_t path, const uint8_t *data, uint32_t size, bool hostGif);

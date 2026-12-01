@@ -117,6 +117,9 @@ else()
 
     if(WIN32)
         target_link_libraries(bt3gl PUBLIC opengl32 winmm)
+    elseif(PS2X_IS_PS5)
+        # ps5-opengl (Mesa over EGL): headers here, libPS5OpenGLCore33.a at title staging.
+        target_link_libraries(bt3gl PUBLIC ps2x_ps5_gl)
     else()
         find_package(OpenGL REQUIRED)
         target_link_libraries(bt3gl PUBLIC OpenGL::GL ${CMAKE_DL_LIBS} pthread m)
@@ -200,6 +203,10 @@ else()
         set(SDL_SHARED OFF CACHE BOOL "" FORCE)
         set(SDL_STATIC ON CACHE BOOL "" FORCE)
         set(SDL_RENDER OFF CACHE BOOL "" FORCE)   # not used; no GL/renderer surface goes through SDL
+        if(PS2X_IS_PS5)
+            # The PS5 port of SDL2 (ps5-payload-dev, ScePad/SceAudioOut), built by scripts/ps5/build-gl-sdk.sh.
+            find_package(SDL2 CONFIG REQUIRED)
+        else()
         FetchContent_Declare(
             SDL2
             GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
@@ -207,6 +214,7 @@ else()
             GIT_SHALLOW    TRUE
         )
         FetchContent_MakeAvailable(SDL2)
+        endif()
         if(TARGET SDL2::SDL2-static)
             set(PS2X_SDL2_TARGET SDL2::SDL2-static)
         elseif(TARGET SDL2-static)
@@ -258,7 +266,7 @@ endif()
 # [altGL probe] The standalone OpenGL render layer (loader + gfx/gl + present). Built on every
 # platform so the port can be validated in parallel with the raylib GL path and the D3D11 layer.
 # raylib is used ONLY for the window/context here (transition); see tools/gl_probe/main.cpp.
-if(NOT PS2X_IS_VITA)
+if(NOT PS2X_IS_VITA AND NOT PS2X_IS_PS5)
     add_executable(ps2xGlProbe
         tools/gl_probe/main.cpp
         src/gfx/gl/GlApi.cpp
@@ -717,6 +725,7 @@ src/lib/ps2x_injected.cpp       # [injected] function registry for cloned guest 
     src/lib/ps2_seamprobe.cpp   # [seamprobe] Phase 0 of docs/NATIVE-RENDER-SEAM.md
     src/lib/ps2_seammesh.cpp    # [seam] Phases 1-3: importer, host transform, verify/skip
     src/lib/ps2_fiber.cpp
+    src/lib/ps2_host_dir.cpp     # [ps5] folder listing that avoids opendir on the PS5
     src/lib/ps2_gif_arbiter.cpp
     src/lib/ps2_audio.cpp
     src/lib/ps2_audio_vag.cpp
@@ -976,6 +985,8 @@ endif()
 target_link_libraries(ps2_runtime PRIVATE imgui)
 if(WIN32)
     target_link_libraries(ps2_runtime PUBLIC opengl32)
+elseif(PS2X_IS_PS5)
+    target_link_libraries(ps2_runtime PUBLIC ps2x_ps5_gl)
 else()
     find_package(OpenGL REQUIRED)
     target_link_libraries(ps2_runtime PUBLIC OpenGL::GL ${CMAKE_DL_LIBS})

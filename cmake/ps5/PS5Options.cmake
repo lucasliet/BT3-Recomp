@@ -26,3 +26,10 @@ set(PS2X_ENABLE_FRONTEND_ARCHIVE OFF CACHE BOOL "Installer runs on the PC for th
 
 # D3D11 is gated on WIN32 and the evdev pad reader on UNIX AND NOT APPLE; the PS5 platform module
 # (cmake/platforms/Platform/PS5.cmake) sets neither, so both stay out without a switch here.
+
+set(PS2X_IS_PS5 ON)
+
+# ps5-opengl: GL/EGL headers for bt3gl (raylib) and the ImGui GL3 backend. The static GL libraries
+# (libPS5OpenGLCore33.a) are linked by scripts/ps5/native-app-stage.sh, not here.
+add_library(ps2x_ps5_gl INTERFACE)
+target_include_directories(ps2x_ps5_gl INTERFACE "${PS5_OPENGL_PREFIX}/include")
