@@ -13,7 +13,9 @@ mandar PRs para lá.
   o que falta construir, fases e riscos. Escrito antes da decisão acima, então a mitigação
   "propor o target PS5 upstream" da tabela de riscos não vale mais: as mudanças continuam
   isoladas em arquivos `ps5_*`, mas ficam aqui.
-- [CHECKLIST.md](CHECKLIST.md): passos das fases 0 e 1.
+- [plano-console.md](plano-console.md): **comece por aqui.** Estado atual, como montar e instalar o
+  title, o roteiro do primeiro boot no console, próximos passos e estimativa refeita.
+- [CHECKLIST.md](CHECKLIST.md): passos das fases 0 e 1 (fechadas).
 - [fase1-resultado.md](fase1-resultado.md): o que o spike sem a ISO encontrou e corrigiu.
 
 ## O que já está no repositório
@@ -23,34 +25,45 @@ mandar PRs para lá.
 | `cmake/toolchains/PS5.cmake` | Toolchain CMake (`CMAKE_SYSTEM_NAME PS5`, clang 18 do SDK, link relocável) | BattleShip-Remix, sem mudança de lógica |
 | `cmake/platforms/Platform/PS5.cmake` | Regras da plataforma: executável vira um `.o` relocável | BattleShip-Remix, igual |
 | `cmake/ps5/PS5Options.cmake` | Desliga no PS5: recompiler e analyzer (ferramentas de host), sccache, paraLLEl-GS, seamvk, FFmpeg, instalador libarchive, probes | Novo |
-| `cmake/ps5/PS5Runtime.cmake` | Compila os shims PS5 no `ps2_runtime`, lista os `--wrap` e o title ID provisório | Novo |
+| `cmake/ps5/PS5Runtime.cmake` | Compila os shims PS5, lista os `--wrap`, o title ID provisório e o alvo `ps2x_ps5_title` | Novo |
 | `scripts/ps5/setup-toolchain.sh`, `packages.lock` | Baixa SDK v0.42, LLVM 18.1.8 e os repositórios fixados em `.toolchain/ps5` | BattleShip-Remix, igual |
 | `scripts/ps5/build-gl-sdk.sh` | Compila o ps5-opengl (Mesa) e o SDL2 do PS5 | BattleShip-Remix, igual |
-| `scripts/ps5/ps5-clang`, `ps5-clang++` | Wrappers do compilador | BattleShip-Remix, só comentários |
-| `scripts/ps5/native-app-stage.sh` | Transforma o `.o` em pasta de title (`eboot.bin`, `sce_sys`) | BattleShip-Remix, só comentários |
+| `scripts/ps5/ps5-clang`, `ps5-clang++` | Wrappers do compilador; acham `.toolchain/ps5` sozinhos | BattleShip-Remix, adaptados |
+| `scripts/ps5/native-app-stage.sh` | Transforma o `.o` em pasta de title (`eboot.bin`, `sce_sys`); gera os stubs de init de `thread_local` e preserva a `data/` | BattleShip-Remix, adaptado |
+| `scripts/ps5/stage-game-data.sh` | Põe o `SLUS_216.78` e a ISO do usuário na pasta do title montado | Novo |
+| `scripts/ps5/title/` | `param.json` do title e o gerador do `icon0.png` | Novo |
 | `scripts/ps5/deploy.sh`, `fetch-log.sh` | Envio por FTP + rescan do ShadowMountPlus, leitura de logs | BattleShip-Remix, igual |
-| `scripts/ps5/configure.sh` | Configura a árvore para o PS5 (spike da fase 1) | Novo |
-| `ps2xRuntime/src/platform/ps5/` | Shims: caminhos (`lstat`/`getcwd`/`realpath`), listagem sem `opendir`, pilha mínima de thread, heap do ps5-opengl, libc faltante, trace de boot, troca de contexto x86-64 em asm | BattleShip-Remix (MIT), adaptados |
+| `scripts/ps5/configure.sh` | Configura a árvore para o PS5 | Novo |
+| `ps2xRuntime/src/platform/ps5/` | Shims: caminhos (`lstat`/`getcwd`/`realpath`), listagem sem `opendir`, pilha mínima de thread, heap do ps5-opengl, libc faltante, trace de boot, troca de contexto x86-64 em asm, ambiente de boot (`ps5_boot_env.c`) e log em arquivo (`ps5_log.c`) | BattleShip-Remix (MIT), adaptados; os dois últimos são novos |
 
 Opção nova no desktop: `PS2X_ENABLE_FFMPEG` (padrão `ON`, nada muda no build de PC). Com `OFF`, o alvo
 `ffmpeg` fica vazio e define `PS2X_NO_FFMPEG`, que os três arquivos que usam FFmpeg respeitam.
 
 ## Estado
 
-A fase 1 sem a ISO está em [fase1-resultado.md](fase1-resultado.md): o `ps2_runtime` compila para o
-PS5, com fibers em asm, listagem de pastas sem `opendir`, FFmpeg, netplay e mods desligados.
+As fases 0 e 1 estão fechadas e a fase 2 foi até onde dá sem o console: o `ps2EntryRunner` com o
+código gerado do jogo compila para o PS5 e o alvo `ps2x_ps5_title` monta a pasta do title
+(`dist/ps5/PPSA99265`, com `eboot.bin`). O title ainda não foi executado num PS5.
 
-Para testar as fibers asm no PC: `scripts/ps5/test-fiber-asm.sh` (host x86-64).
+```sh
+scripts/ps5/configure.sh
+cmake --build build-ps5 --target ps2x_ps5_title -j 16
+scripts/ps5/stage-game-data.sh /caminho/bt3-usa.iso      # ELF + ISO em dist/ps5/PPSA99265/data
+scripts/ps5/deploy.sh <ip-do-ps5> dist/ps5/PPSA99265
+```
 
-Ainda falta:
+No PS5 o title boota o jogo direto (sem o front-end), numa janela fixa de 1920x1080, grava
+`boot.txt` e `logs/bt3.log` na própria pasta e pula a abertura, porque não há decodificador de vídeo.
 
-- **Código do jogo:** gerar `games/bt3/work/` com a ISO e compilar o `ps2EntryRunner` para o PS5.
-- **ps5-opengl de verdade:** `scripts/ps5/build-gl-sdk.sh` na sua máquina.
-- **Alvo de staging do title** (`eboot.bin`): depende de o runner linkar. Os scripts e o title ID
-  provisório (`PPSA99265`) já estão no lugar.
-- **Shims só do Smash:** HTTP/updater, extração de assets pelo Torch, botão de menu, notificações e
-  trace de crash do BattleShip não vieram, porque dependem do código do Remix.
-- **CI:** sem job de build PS5; o build precisa da ISO, então fica local.
+Para testar no PC o que o console usa:
+
+- `scripts/ps5/test-fiber-asm.sh`: as fibers em asm, isoladas.
+- Uma árvore Linux com `-DPS2X_ENABLE_FFMPEG=OFF -DPS2X_FIBER_FORCE_ASM=ON
+  -DPS2X_ENABLE_FRONTEND_ARCHIVE=OFF -DPS2X_DISABLE_SEAMVK=ON` roda o jogo na configuração do PS5.
+  Com `SDL_VIDEODRIVER=offscreen` ela roda sem abrir janela.
+
+Não vieram do BattleShip os shims que dependem do código do Remix (HTTP/updater, extração de assets
+pelo Torch, botão de menu, notificações). Não há job de CI: o build precisa da ISO, então fica local.
 
 ## Conteúdo do jogo
 

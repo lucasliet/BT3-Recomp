@@ -52,12 +52,16 @@ Com `llvm-nm`, os símbolos indefinidos das libs do runtime menos os definidos n
   porque `opendir` em `/app0` dá `EPERM`. Usado no índice do CD, na resolução de caminho sem
   diferença de maiúsculas, no memory card e no pack de texturas. `resolvePs2HostPath` só usa `stat`,
   que funciona, e ficou como está.
-- **Pasta do executável:** `ps5_exe_dir.c` põe `PS2X_EXEDIR=/app0` antes do `main`.
+- **Pasta do executável:** `ps5_boot_env.c` (antes `ps5_exe_dir.c`) põe `PS2X_EXEDIR=/app0` antes do `main`.
 - **Desligados no PS5:** netplay (toda sessão passa por `netStart`, que recusa), mods nativos
   (sem `dlopen` de `.so`), FFmpeg. O rcheevos fica: ele roda offline (o servidor é emulado em memória,
   sem socket) e compilou sem mudança.
 
 ## Ainda não verificado
+
+Atualização: com a ISO, o runner gerado compilou e o `eboot.bin` foi montado. O que esta lista e o
+inventário de símbolos deixavam em aberto no link está resolvido; o que sobra depende do console.
+Veja [plano-console.md](plano-console.md).
 
 - O front-end (`src/frontend/*`) entra no `ps2EntryRunner` e ainda usa `directory_iterator` em
   `fe_app.cpp`, `fe_pages.cpp`, `fe_install.cpp`, `fe_music.cpp` e `fe_picker.cpp`.
