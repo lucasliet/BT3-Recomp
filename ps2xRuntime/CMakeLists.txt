@@ -769,6 +769,16 @@ src/lib/ui_sdl.cpp          # [C] ImGui platform glue on SDL2 (replaces rlImGui)
     src/lib/games_database.cpp
 )
 
+# [fibers] The PS5 title switches fibers through a hand-written x86-64 routine instead of ucontext
+# (cmake/ps5/PS5Runtime.cmake compiles it there). ON here selects the same backend on an x86-64
+# Linux/macOS host, to run the game on the code path the console uses.
+option(PS2X_FIBER_FORCE_ASM "Fibers: use the PS5 asm context switch on this x86-64 host" OFF)
+if(PS2X_FIBER_FORCE_ASM AND NOT CMAKE_SYSTEM_NAME STREQUAL "PS5")
+    enable_language(ASM)
+    target_sources(ps2_runtime PRIVATE src/platform/ps5/ps5_coroutine_x86_64.S)
+    target_compile_definitions(ps2_runtime PRIVATE PS2X_FIBER_FORCE_ASM=1)
+endif()
+
 # Native Linux evdev reader for unmapped gamepads (xone driver).
 if(UNIX AND NOT APPLE)
     target_sources(ps2_runtime PRIVATE src/lib/pad_evdev_linux.cpp)
