@@ -82,3 +82,24 @@ ps2xRuntime/assets/badges/
 # orchestrator runtime state (dev-local corpus)
 tools/orchestrator/state.json
 tools/orchestrator/corpus/
+
+# [ps5] Game content that must never be committed: the user's own disc dump, the executable and
+# overlay pulled from it, and the data/ the installer extracts. games/bt3/work/ (generated code) is
+# already ignored above.
+*.iso
+*.ISO
+*.chd
+*.cso
+SLUS_216.78
+DBZP.BIN
+/data/
+/games/bt3/data/
+**/data/BIN/
+**/data/DATA/
+**/data/IRX/
+**/data/SYSTEM.CNF
+
+# [ps5] Toolchain, build tree and staged title (scripts/ps5/)
+.toolchain/
+build-ps5/
+dist/

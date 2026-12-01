@@ -11,6 +11,11 @@ endif()
 
 project(PS2RetroX)
 
+# PS5 native title (cmake/toolchains/PS5.cmake): runtime only, Vulkan/FFmpeg/installer off.
+if(CMAKE_SYSTEM_NAME STREQUAL "PS5")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ps5/PS5Options.cmake")
+endif()
+
 # 64-bit only. A 32-bit configure -- on Windows that is the plain "Developer Command Prompt for VS",
 # whose default target is x86; the x64 one is a separate Start-menu entry -- compiles most of the tree
 # and then dies at link with ~20 undefined `_glBindTexture`-style symbols, which reads as a missing

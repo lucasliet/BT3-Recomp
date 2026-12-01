@@ -389,7 +389,14 @@ else()
     target_link_libraries(ps2_host_backend INTERFACE bt3gl)
 endif()
 
-if(WIN32)
+# FFmpeg feeds the FMV override, the MPEG stubs and the front-end hashes. OFF leaves an empty target
+# and defines PS2X_NO_FFMPEG for the sources to guard (the PS5 build turns it off).
+option(PS2X_ENABLE_FFMPEG "Link FFmpeg" ON)
+
+if(NOT PS2X_ENABLE_FFMPEG)
+    add_library(ffmpeg INTERFACE)
+    target_compile_definitions(ffmpeg INTERFACE PS2X_NO_FFMPEG=1)
+elseif(WIN32)
     include(ExternalProject)
 
     # FFmpeg MSVC prebuilt (System233). The chosen build must be one whose LGPL variant
@@ -930,6 +937,10 @@ target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2x_settings)
 # wiring. PRIVATE would work too, except the probe targets below include ps2x_achieve.h and nothing
 # else, so PUBLIC keeps them from having to know where the headers came from.
 target_link_libraries(ps2_runtime PUBLIC rcheevos)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "PS5")
+    include("${CMAKE_SOURCE_DIR}/cmake/ps5/PS5Runtime.cmake")
+endif()
 
 # [d3d11] Native Direct3D 11 video device (device + DXGI swap chain), Windows-only.
 # d3dcompiler is linked now so the P3 shader port can compile HLSL at runtime.
