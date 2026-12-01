@@ -1,10 +1,9 @@
 // ps5_coroutine_x86_64.S — context-switch primitive for the x86_64 System V
 // coroutine backend (PS5 native title, FreeBSD-derived ABI).
 //
-// Adapted from BattleShip-Remix port/coroutine_x86_64.S (MIT). Meant to replace
-// ucontext in ps2xRuntime/src/lib/ps2_fiber.cpp on the PS5 (phase 2): the C
-// glue (fiber create/switch, and the rollback snapshot that today copies a
-// ucontext_t) is not written yet.
+// Adapted from BattleShip-Remix port/coroutine_x86_64.S (MIT). It is the fiber
+// backend of ps2xRuntime/src/lib/ps2_fiber.cpp on the PS5 (PS2X_FIBER_ASM), in
+// place of ucontext; scripts/ps5/test-fiber-asm.sh runs it on an x86-64 host.
 //
 // The SysV AMD64 calling convention defines this callee-saved set:
 //
@@ -16,9 +15,8 @@
 // rsp as left by the `call` (pointing at the return address), restores the
 // other coroutine's rsp and `ret`s into whatever address that stack holds.
 //
-// Context layout (64 bytes). The C side must mirror these offsets with
-// static_asserts on its context struct (BattleShip-Remix does it in
-// port/coroutine_android.cpp):
+// Context layout (64 bytes). Ps2xCoroCtx in ps2_fiber.cpp mirrors these
+// offsets with static_asserts:
 //
 //      0   rbx   |  32   r14
 //      8   rbp   |  40   r15
@@ -60,7 +58,7 @@ port_coroutine_swap:
 //
 // First entry point of a fresh coroutine: its initial stack holds this
 // address where the swap's `ret` pops it, so rsp is 16-byte aligned here
-// (as after a jump, not a call). r12 carries the PortCoroutine*.
+// (as after a jump, not a call). r12 carries the Ps2xFiber*.
     .globl  port_coroutine_trampoline_x86_64
     .type   port_coroutine_trampoline_x86_64, @function
 port_coroutine_trampoline_x86_64:

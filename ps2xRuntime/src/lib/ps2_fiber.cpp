@@ -1,6 +1,7 @@
 // [fibers] See include/runtime/ps2_fiber.h for why this exists.
 #include "runtime/ps2_fiber.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -11,6 +12,15 @@
 #  define WIN32_LEAN_AND_MEAN
 #  include <windows.h>
 #  define PS2X_FIBER_WIN 1
+#elif defined(__x86_64__) && (defined(__PS5__) || defined(PS2X_FIBER_FORCE_ASM))
+// [ps5] Hand-written SysV x86-64 context switch (src/platform/ps5/ps5_coroutine_x86_64.S). The PS5
+// libc ships the ucontext calls, but on FreeBSD getcontext/swapcontext are syscalls that also save
+// the signal mask, so every guest-thread switch would enter the kernel; the asm swap saves only
+// the callee-saved registers. PS2X_FIBER_FORCE_ASM selects it on a Linux/macOS x86-64 host too, so
+// it can be tested off the console (scripts/ps5/test-fiber-asm.sh).
+#  include <sys/mman.h>
+#  include <unistd.h>
+#  define PS2X_FIBER_ASM 1
 #elif defined(__APPLE__) || defined(__linux__) || defined(__unix__)
 // ucontext is deprecated on macOS but still present and functional; silence the deprecation there
 // rather than carrying a third backend.
@@ -25,11 +35,30 @@
 #  define PS2X_FIBER_NONE 1
 #endif
 
+#if defined(PS2X_FIBER_ASM)
+// Mirrors the 64-byte layout documented in ps5_coroutine_x86_64.S.
+struct alignas(16) Ps2xCoroCtx
+{
+    uint64_t rbx, rbp, r12, r13, r14, r15, rsp;
+    uint32_t mxcsr;
+    uint16_t fpucw;
+    uint16_t pad;
+};
+static_assert(sizeof(Ps2xCoroCtx) == 64, "Ps2xCoroCtx must match ps5_coroutine_x86_64.S");
+static_assert(offsetof(Ps2xCoroCtx, r12) == 16, "r12 offset");
+static_assert(offsetof(Ps2xCoroCtx, rsp) == 48, "rsp offset");
+static_assert(offsetof(Ps2xCoroCtx, mxcsr) == 56, "mxcsr offset");
+static_assert(offsetof(Ps2xCoroCtx, fpucw) == 60, "x87 control word offset");
+
+extern "C" void port_coroutine_swap(Ps2xCoroCtx *from, Ps2xCoroCtx *to);
+extern "C" void port_coroutine_trampoline_x86_64();
+#endif
+
 struct Ps2xFiber
 {
     uint8_t *stack = nullptr;       // null for the adopted entry fiber: we do not own its stack
     size_t   stackSize = 0;
-    uint8_t *mapping = nullptr;     // ucontext: the whole mmap (guard page + stack); stack = mapping + guard
+    uint8_t *mapping = nullptr;     // ucontext/asm: the whole mmap (guard page + stack); stack = mapping + guard
     size_t   mappingSize = 0;
     bool     entry = false;
     void   (*fn)(void *) = nullptr;
@@ -38,6 +67,8 @@ struct Ps2xFiber
     void    *handle = nullptr;      // LPVOID fiber
 #elif defined(PS2X_FIBER_UCTX)
     ucontext_t ctx{};
+#elif defined(PS2X_FIBER_ASM)
+    Ps2xCoroCtx ctx{};
 #endif
 };
 
@@ -66,6 +97,16 @@ static void ps2xFiberTrampoline(unsigned lo, unsigned hi)
 {
     const uintptr_t p = (static_cast<uintptr_t>(hi) << 32) | static_cast<uintptr_t>(lo);
     Ps2xFiber *f = reinterpret_cast<Ps2xFiber *>(p);
+    f->fn(f->arg);
+    std::fprintf(stderr, "[fibers] FATAL: fiber entry returned\n");
+    std::abort();
+}
+#elif defined(PS2X_FIBER_ASM)
+// Called by port_coroutine_trampoline_x86_64 on a fresh fiber's first switch, with the Ps2xFiber*
+// that ps2xFiberCreate left in r12.
+extern "C" void port_coroutine_trampoline_c(void *p)
+{
+    Ps2xFiber *f = static_cast<Ps2xFiber *>(p);
     f->fn(f->arg);
     std::fprintf(stderr, "[fibers] FATAL: fiber entry returned\n");
     std::abort();
@@ -110,7 +151,7 @@ Ps2xFiber *ps2xFiberCreate(void (*fn)(void *), void *arg, size_t stackSize)
     // Windows owns the stack for us; we keep stackSize for reporting only.
     f->handle = CreateFiber(stackSize, &ps2xFiberTrampoline, f);
     if (!f->handle) { delete f; return nullptr; }
-#  elif defined(PS2X_FIBER_UCTX)
+#  elif defined(PS2X_FIBER_UCTX) || defined(PS2X_FIBER_ASM)
     // mmap with a PROT_NONE guard page below the stack. A host thread's stack has one; a malloc'd
     // fiber stack does not, so an overflow there would silently write into whatever mapping sits
     // below it (another fiber's stack, guest RAM...) instead of faulting -- the one fiber-specific
@@ -129,6 +170,19 @@ Ps2xFiber *ps2xFiberCreate(void (*fn)(void *), void *arg, size_t stackSize)
     // Poison the stack so the portable ps2xFiberLiveStack fallback can find the high-water mark,
     // and so an accidental read of untouched stack is obvious rather than plausible zeroes.
     std::memset(f->stack, 0xA5, stackSize);
+#    if defined(PS2X_FIBER_ASM)
+    // First switch: the swap loads rsp and `ret`s into the trampoline. rsp must be 16-byte aligned
+    // right after that ret (the trampoline then `call`s, as after any jump), so the trampoline's
+    // address sits 8 bytes below an aligned slot. The 16 bytes above it stay as a zeroed frame end.
+    uint64_t *top = reinterpret_cast<uint64_t *>((reinterpret_cast<uintptr_t>(f->stack) + stackSize) & ~uintptr_t{15});
+    top[-1] = 0;
+    top[-2] = 0;
+    top[-3] = reinterpret_cast<uint64_t>(&port_coroutine_trampoline_x86_64);
+    f->ctx.rsp = reinterpret_cast<uint64_t>(&top[-3]);
+    f->ctx.r12 = reinterpret_cast<uint64_t>(f);
+    f->ctx.mxcsr = 0x1F80;   // SysV defaults: all SSE exceptions masked, round to nearest
+    f->ctx.fpucw = 0x037F;   // x87: all exceptions masked, extended precision, round to nearest
+#    else
     if (getcontext(&f->ctx) != 0) { munmap(f->mapping, f->mappingSize); delete f; return nullptr; }
     f->ctx.uc_stack.ss_sp = f->stack;
     f->ctx.uc_stack.ss_size = stackSize;
@@ -136,6 +190,7 @@ Ps2xFiber *ps2xFiberCreate(void (*fn)(void *), void *arg, size_t stackSize)
     const uintptr_t p = reinterpret_cast<uintptr_t>(f);
     makecontext(&f->ctx, reinterpret_cast<void (*)()>(&ps2xFiberTrampoline), 2,
                 static_cast<unsigned>(p & 0xFFFFFFFFu), static_cast<unsigned>(p >> 32));
+#    endif
 #  endif
     return f;
 #endif
@@ -151,6 +206,8 @@ void ps2xFiberSwitch(Ps2xFiber *from, Ps2xFiber *to)
     SwitchToFiber(to->handle);
 #  elif defined(PS2X_FIBER_UCTX)
     swapcontext(&from->ctx, &to->ctx);
+#  elif defined(PS2X_FIBER_ASM)
+    port_coroutine_swap(&from->ctx, &to->ctx);
 #  endif
 #endif
 }
@@ -161,7 +218,7 @@ void ps2xFiberDestroy(Ps2xFiber *f)
     if (!f) return;
 #  if defined(PS2X_FIBER_WIN)
     if (!f->entry && f->handle) DeleteFiber(f->handle);
-#  elif defined(PS2X_FIBER_UCTX)
+#  elif defined(PS2X_FIBER_UCTX) || defined(PS2X_FIBER_ASM)
     if (f->mapping) munmap(f->mapping, f->mappingSize);
 #  endif
     delete f;
@@ -173,7 +230,19 @@ void ps2xFiberDestroy(Ps2xFiber *f)
 size_t ps2xFiberLiveStack(const Ps2xFiber *f, const uint8_t **outBase)
 {
     if (outBase) *outBase = nullptr;
-#if defined(PS2X_FIBER_UCTX)
+#if defined(PS2X_FIBER_ASM)
+    if (!f || !f->stack || f->entry) return 0;
+    // Exact, like the Linux ucontext path: the swap stored the parked fiber's rsp.
+    const auto sp = static_cast<uintptr_t>(f->ctx.rsp);
+    const uintptr_t lo = reinterpret_cast<uintptr_t>(f->stack);
+    const uintptr_t hi = lo + f->stackSize;
+    if (sp > lo && sp <= hi)
+    {
+        if (outBase) *outBase = reinterpret_cast<const uint8_t *>(sp);
+        return static_cast<size_t>(hi - sp);
+    }
+    return 0;
+#elif defined(PS2X_FIBER_UCTX)
     if (!f || !f->stack || f->entry) return 0;
     // The EXACT answer is the fiber's stack pointer, which swapcontext stored in its context when
     // it last switched away. Only valid while the fiber is parked -- which is precisely when a
@@ -203,7 +272,14 @@ size_t ps2xFiberLiveStack(const Ps2xFiber *f, const uint8_t **outBase)
 #endif
 }
 
-// [rollback] blob = [ucontext_t][uint64_t liveSize][live stack bytes, lowest address first].
+// [rollback] blob = [context][uint64_t liveSize][live stack bytes, lowest address first], where the
+// context is a ucontext_t on the ucontext backend and a Ps2xCoroCtx on the asm one.
+#if defined(PS2X_FIBER_UCTX)
+using Ps2xFiberSavedCtx = ucontext_t;
+#elif defined(PS2X_FIBER_ASM)
+using Ps2xFiberSavedCtx = Ps2xCoroCtx;
+#endif
+
 const void *ps2xFiberUContext(const Ps2xFiber *f)
 {
 #if defined(PS2X_FIBER_UCTX)
@@ -215,11 +291,11 @@ const void *ps2xFiberUContext(const Ps2xFiber *f)
 
 size_t ps2xFiberSnapshotSize(const Ps2xFiber *f)
 {
-#if defined(PS2X_FIBER_UCTX)
+#if defined(PS2X_FIBER_UCTX) || defined(PS2X_FIBER_ASM)
     const uint8_t *base = nullptr;
     const size_t live = ps2xFiberLiveStack(f, &base);
     if (!f || f->entry || !base) return 0;
-    return sizeof(ucontext_t) + sizeof(uint64_t) + live;
+    return sizeof(Ps2xFiberSavedCtx) + sizeof(uint64_t) + live;
 #else
     (void)f; return 0;
 #endif
@@ -227,12 +303,12 @@ size_t ps2xFiberSnapshotSize(const Ps2xFiber *f)
 
 bool ps2xFiberSnapshot(const Ps2xFiber *f, void *buf, size_t size)
 {
-#if defined(PS2X_FIBER_UCTX)
+#if defined(PS2X_FIBER_UCTX) || defined(PS2X_FIBER_ASM)
     const uint8_t *base = nullptr;
     const size_t live = ps2xFiberLiveStack(f, &base);
-    if (!f || f->entry || !base || !buf || size < sizeof(ucontext_t) + sizeof(uint64_t) + live) return false;
+    if (!f || f->entry || !base || !buf || size < sizeof(Ps2xFiberSavedCtx) + sizeof(uint64_t) + live) return false;
     uint8_t *o = static_cast<uint8_t *>(buf);
-    std::memcpy(o, &f->ctx, sizeof(ucontext_t));            o += sizeof(ucontext_t);
+    std::memcpy(o, &f->ctx, sizeof(Ps2xFiberSavedCtx));     o += sizeof(Ps2xFiberSavedCtx);
     const uint64_t n = live; std::memcpy(o, &n, sizeof n);  o += sizeof n;
     std::memcpy(o, base, live);
     return true;
@@ -243,7 +319,20 @@ bool ps2xFiberSnapshot(const Ps2xFiber *f, void *buf, size_t size)
 
 bool ps2xFiberRestore(Ps2xFiber *f, const void *buf, size_t size)
 {
-#if defined(PS2X_FIBER_UCTX)
+#if defined(PS2X_FIBER_ASM)
+    if (!f || f->entry || !f->stack || !buf || size < sizeof(Ps2xCoroCtx) + sizeof(uint64_t)) return false;
+    const uint8_t *i = static_cast<const uint8_t *>(buf);
+    Ps2xCoroCtx ctx; std::memcpy(&ctx, i, sizeof ctx);      i += sizeof ctx;
+    uint64_t n = 0; std::memcpy(&n, i, sizeof n);           i += sizeof n;
+    if (size < sizeof(Ps2xCoroCtx) + sizeof(uint64_t) + n || n > f->stackSize) return false;
+    // The saved rsp must land inside the restored live region, or the snapshot came from another
+    // fiber (or another stack size) and resuming it would jump through garbage.
+    const uintptr_t hi = reinterpret_cast<uintptr_t>(f->stack) + f->stackSize;
+    if (ctx.rsp != hi - n) return false;
+    f->ctx = ctx;
+    std::memcpy(f->stack + f->stackSize - n, i, n);
+    return true;
+#elif defined(PS2X_FIBER_UCTX)
     if (!f || f->entry || !f->stack || !buf || size < sizeof(ucontext_t) + sizeof(uint64_t)) return false;
     const uint8_t *i = static_cast<const uint8_t *>(buf);
     ucontext_t ctx; std::memcpy(&ctx, i, sizeof ctx);       i += sizeof ctx;
@@ -332,6 +421,8 @@ void ps2xFiberSelfTest()
     std::fprintf(stderr, "[fibers] backend = %s\n",
 #if defined(PS2X_FIBER_WIN)
                  "Windows Fibers"
+#elif defined(PS2X_FIBER_ASM)
+                 "asm (x86-64 SysV)"
 #elif defined(PS2X_FIBER_UCTX)
                  "ucontext"
 #else
