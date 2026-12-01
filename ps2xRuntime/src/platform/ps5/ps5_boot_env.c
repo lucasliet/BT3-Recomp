@@ -8,6 +8,10 @@
  *   desktop fallback (the current folder's parent) would land on "/".
  * - PS2X_NOFRONTEND: the ImGui front-end (install wizard, file picker) is desktop UI; the title
  *   boots the game directly.
+ * - PS2X_WINDOW_MODE / PS2X_WINDOW_W / PS2X_WINDOW_H: ps5-opengl's SDL2 video driver accepts exactly
+ *   one fixed 1920x1080 OpenGL window that is not resizable (integration/SDL2/SDL_ps5g19.c), while
+ *   the runtime's default is a resizable 1280x720 one. Borderless mode (1) is the non-resizable
+ *   path. These three are forced: no settings.toml value can produce a window the driver refuses.
  * - PS2X_DEFAULT_BOOT_ELF: the guest ELF, from whichever layout was copied to the console.
  * - PS2X_CD_IMAGE: the disc image, when the data was copied as the ISO itself.
  */
@@ -39,6 +43,9 @@ static int ps5_file_exists(const char *path) {
 __attribute__((constructor(102))) static void ps5_boot_env_constructor(void) {
     setenv("PS2X_EXEDIR", PS5_TITLE_DIR, 0);
     setenv("PS2X_NOFRONTEND", "1", 0);
+    setenv("PS2X_WINDOW_MODE", "1", 1);
+    setenv("PS2X_WINDOW_W", "1920", 1);
+    setenv("PS2X_WINDOW_H", "1080", 1);
     if (ps5_file_exists(kInstalledBootElf)) {
         setenv("PS2X_DEFAULT_BOOT_ELF", kInstalledBootElf, 0);
         ps5_boot_trace("boot data: installed folder layout (data/Modules/BOOT)");
