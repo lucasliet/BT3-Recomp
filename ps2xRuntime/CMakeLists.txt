@@ -129,7 +129,9 @@ else()
     FetchContent_Declare(
         imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG "docking"
+        # Pinned: the floating "docking" branch dropped ImGuiCol_TabActive/TabUnfocused* after this tag
+        # (1.93.1), which the front-end and the overlay still use.
+        GIT_TAG "v1.93.0-docking"
         GIT_SHALLOW TRUE
     )
     FetchContent_GetProperties(imgui)
