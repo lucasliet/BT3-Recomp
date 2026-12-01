@@ -1,6 +1,7 @@
 #include "Common.h"
 #include "runtime/ps2_statesync.h"   // [statesync]
 #include "MemoryCard.h"
+#include "runtime/ps2_host_dir.h"   // [ps5] folder listing without opendir
 #include <cstdarg>
 
 namespace ps2_stubs
@@ -800,15 +801,18 @@ namespace ps2_stubs
                         appendSpecial(".");
                         appendSpecial("..");
 
+                        // [ps5] listed through ps2x::hostdir (no opendir under /app0 on the PS5).
                         std::vector<std::filesystem::directory_entry> dirEntries;
-                        for (const auto &entry : std::filesystem::directory_iterator(
-                                 hostDir, std::filesystem::directory_options::skip_permission_denied, ec))
+                        std::vector<ps2x::hostdir::Entry> listed;
+                        ps2x::hostdir::listDirectory(hostDir, listed);
+                        for (const auto &item : listed)
                         {
-                            if (ec)
+                            std::error_code entryEc;
+                            std::filesystem::directory_entry entry(item.path, entryEc);
+                            if (!entryEc)
                             {
-                                break;
+                                dirEntries.push_back(std::move(entry));
                             }
-                            dirEntries.push_back(entry);
                         }
 
                         std::sort(dirEntries.begin(), dirEntries.end(),

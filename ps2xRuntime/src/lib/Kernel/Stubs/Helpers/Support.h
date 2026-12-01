@@ -1,5 +1,6 @@
 #include "ps2_waitprof.h"   // [waitprof]
 #include "runtime/ps2_gs_pgs.h"   // [s1fence] streamPriv
+#include "runtime/ps2_host_dir.h"   // [ps5] folder listing without opendir
 #include <algorithm>
 #include <vector>
 #include <functional>
@@ -303,18 +304,14 @@ namespace
 
             bool matched = false;
             const std::string needle = toLowerAscii(component.string());
-            std::error_code iterEc;
-            for (const auto &entry : std::filesystem::directory_iterator(current, iterEc))
+            std::vector<ps2x::hostdir::Entry> entries;
+            ps2x::hostdir::listDirectory(current, entries);
+            for (const auto &entry : entries)
             {
-                if (iterEc)
-                {
-                    break;
-                }
-
-                const std::string candidate = toLowerAscii(entry.path().filename().string());
+                const std::string candidate = toLowerAscii(entry.path.filename().string());
                 if (candidate == needle)
                 {
-                    current = entry.path();
+                    current = entry.path;
                     matched = true;
                     break;
                 }
@@ -353,29 +350,22 @@ namespace
             return;
         }
 
-        for (const auto &entry : std::filesystem::recursive_directory_iterator(
-                 root, std::filesystem::directory_options::skip_permission_denied, ec))
+        std::vector<std::filesystem::path> files;
+        ps2x::hostdir::listFilesRecursive(root, files);
+        for (const auto &file : files)
         {
-            if (ec)
-            {
-                break;
-            }
-            if (!entry.is_regular_file())
-            {
-                continue;
-            }
+            const std::string leaf = toLowerAscii(file.filename().string());
+            g_cdLeafIndex.emplace(leaf, file);
 
-            const std::string leaf = toLowerAscii(entry.path().filename().string());
-            g_cdLeafIndex.emplace(leaf, entry.path());
-
-            std::error_code relEc;
-            const std::filesystem::path relative = std::filesystem::relative(entry.path(), root, relEc);
-            if (!relEc)
+            // lexically_relative: every listed file sits under root, and std::filesystem::relative
+            // would canonicalise both paths (realpath), which the PS5 only answers through a shim.
+            const std::filesystem::path relative = file.lexically_relative(root);
+            if (!relative.empty())
             {
                 const std::string looseKey = cdLoosePathKeyFromRelative(relative);
                 if (!looseKey.empty())
                 {
-                    g_cdLoosePathIndex.emplace(looseKey, entry.path());
+                    g_cdLoosePathIndex.emplace(looseKey, file);
                 }
             }
         }

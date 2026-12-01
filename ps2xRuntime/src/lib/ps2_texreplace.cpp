@@ -1,4 +1,5 @@
 #include "runtime/ps2_texreplace.h"
+#include "runtime/ps2_host_dir.h"   // [ps5] folder listing without opendir
 #include "runtime/ps2_gs_psmt8.h"
 #include "runtime/ps2_gs_psmt4.h"
 
@@ -253,10 +254,9 @@ namespace
         // their own nested textures/<SERIAL>/replacements/ path inside the archive.
         auto scan = [&](const std::string &base)
         {
-            std::error_code e2;
-            for (fs::recursive_directory_iterator it(base, fs::directory_options::skip_permission_denied, e2), end;
-                 it != end && !e2; it.increment(e2))
-                if (it->is_regular_file(e2)) addFile(it->path());
+            std::vector<fs::path> files;   // [ps5] ps2x::hostdir: no opendir under /app0 on the PS5
+            ps2x::hostdir::listFilesRecursive(base, files);
+            for (const auto &f : files) addFile(f);
         };
         // [texui] Button layout: scan the chosen variant folder FIRST so its identically-keyed
         // entries win over the other variant (g_index.emplace keeps the first). Both variants live

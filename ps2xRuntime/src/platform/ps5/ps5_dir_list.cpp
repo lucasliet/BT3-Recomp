@@ -1,6 +1,6 @@
 /*
  * Folder listing on the PS5 without opendir, which the title is refused under /app0 (EPERM). The
- * runtime's directory scans (mods/, texture packs, the AFS/IRX resolvers) are meant to go through here.
+ * runtime reaches it through ps2xRuntime/src/lib/ps2_host_dir.cpp (CD index, memory card, texture packs).
  * Adapted from BattleShip-Remix port/ps5/ps5_dir_list.cpp (MIT).
  */
 #ifdef __PS5__
@@ -43,13 +43,19 @@ unsigned char TypeOf(const std::string& path, unsigned char direntType) {
     return S_ISDIR(status.st_mode) ? DT_DIR : (S_ISREG(status.st_mode) ? DT_REG : DT_UNKNOWN);
 }
 
-bool ListInto(const std::string& directory, std::vector<std::string>* files, std::string* error) {
+/**
+ * Reads the entries directly inside one folder.
+ * @param directory the folder to read
+ * @param entries receives each entry's full path and whether it is a folder
+ * @param error receives the call that failed, its path and errno text
+ * @return false when the folder could not be read
+ */
+bool ReadEntries(const std::string& directory, std::vector<Ps5DirEntry>* entries, std::string* error) {
     const int fd = open(directory.c_str(), O_RDONLY | O_DIRECTORY);
     if (fd < 0) {
         *error = DescribeFailure("open", directory);
         return false;
     }
-    std::vector<std::string> subdirectories;
     std::vector<char> buffer(kDirentBufferSize);
     bool ok = true;
     for (;;) {
@@ -71,23 +77,33 @@ bool ListInto(const std::string& directory, std::vector<std::string>* files, std
             if (entry->d_fileno == 0 || IsDotEntry(entry->d_name)) {
                 continue;
             }
-            const std::string path = directory + "/" + entry->d_name;
+            std::string path = directory + "/" + entry->d_name;
             const unsigned char type = TypeOf(path, entry->d_type);
-            if (type == DT_DIR) {
-                subdirectories.push_back(path);
-            } else if (type == DT_REG) {
-                files->push_back(path);
+            if (type == DT_DIR || type == DT_REG) {
+                entries->push_back({std::move(path), type == DT_DIR});
             }
         }
     }
     close(fd);
-    for (const std::string& subdirectory : subdirectories) {
-        if (!ok) {
-            break;
-        }
-        ok = ListInto(subdirectory, files, error);
-    }
     return ok;
+}
+
+bool ListInto(const std::string& directory, std::vector<std::string>* files, std::string* error) {
+    std::vector<Ps5DirEntry> entries;
+    if (!ReadEntries(directory, &entries, error)) {
+        return false;
+    }
+    for (Ps5DirEntry& entry : entries) {
+        if (!entry.isDirectory) {
+            files->push_back(std::move(entry.path));
+        }
+    }
+    for (const Ps5DirEntry& entry : entries) {
+        if (entry.isDirectory && !ListInto(entry.path, files, error)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -98,6 +114,16 @@ bool Ps5ListFilesRecursive(const std::string& directory, std::vector<std::string
         return false;
     }
     std::sort(files->begin(), files->end());
+    return true;
+}
+
+bool Ps5ListDirectory(const std::string& directory, std::vector<Ps5DirEntry>* entries, std::string* error) {
+    entries->clear();
+    if (!ReadEntries(directory, entries, error)) {
+        return false;
+    }
+    std::sort(entries->begin(), entries->end(),
+              [](const Ps5DirEntry& lhs, const Ps5DirEntry& rhs) { return lhs.path < rhs.path; });
     return true;
 }
 
