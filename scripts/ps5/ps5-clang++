@@ -1,4 +1,11 @@
 #!/bin/sh
 # C++ compiler for cmake/toolchains/PS5.cmake (see ps5-clang); the runtime needs exceptions and RTTI.
+# CMake passes the SDK paths through CMAKE_<LANG>_COMPILER_LAUNCHER, which it ignores for ASM;
+# fall back to the toolchain next to this script so .S files compile the same way.
+toolchain="$(cd "$(dirname "$0")/../.." && pwd)/.toolchain/ps5"
+: "${PS5_PAYLOAD_SDK:=$toolchain/sdk}"
+: "${PS5_CLANG:=$toolchain/llvm/bin/clang}"
+: "${PS5_NATIVE_APP_TEMPLATE:=$toolchain/src/ps5-native-app-boilerplate}"
+export PS5_PAYLOAD_SDK PS5_CLANG PS5_NATIVE_APP_TEMPLATE
 exec sh "$PS5_NATIVE_APP_TEMPLATE/tooling/prospero-clang18" -D__PS5__ -fPIC -ffunction-sections -fdata-sections -fno-omit-frame-pointer \
     -fexceptions -frtti "$@"
