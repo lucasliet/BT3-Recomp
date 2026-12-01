@@ -21,6 +21,9 @@ extern "C"
 extern std::atomic<uint32_t> g_ps2FmvActive; // [fmvphase] defined in ps2_gs_gpu.cpp
 void ps2GsEmitFmvFrame();                   // [fmvblit] defined in ps2_gs_gpu.cpp
 extern std::atomic<uint32_t> g_ps2MovieActive;  // [movsync] defined in ps2_gs_gpu.cpp
+#if defined(PS2X_NO_FFMPEG)
+extern std::atomic<uint32_t> g_ps2ForceSkipFrames; // [skipforce] defined in ps2_gs_gpu.cpp
+#endif
 extern std::atomic<uint64_t> g_ps2MovieSession; // [movsync] defined in ps2_gs_gpu.cpp
 
 // [movsync] FMV session tracker: INIT on the first served picture, END on Reset/Delete/finish/IsEnd.
@@ -2268,6 +2271,19 @@ namespace ps2_stubs
                              (unsigned long long)sess, mpegAddr, haveFrame ? 1 : 0);
         }
         ::ps2GsEmitFmvFrame(); // publish the movie frame currently in VRAM
+
+#if defined(PS2X_NO_FFMPEG)
+        // No decoder in this build: a movie can never serve a picture and the guest would poll for
+        // one forever (ending the stream early does not release it). Skip the movie the way a player
+        // would, with the same pulsed button press the FMV override uses: the guest's skip is
+        // edge-triggered, so it needs a release between presses.
+        if (!haveFrame)
+        {
+            static std::atomic<uint32_t> s_skipPulse{0u};
+            if ((s_skipPulse.fetch_add(1u, std::memory_order_relaxed) % 12u) == 0u)
+                ::g_ps2ForceSkipFrames.store(4u, std::memory_order_relaxed);
+        }
+#endif
 
         // [mpegtrace] Did a decoded frame actually come back, and at what size? Distinguishes
         // "decoder produced nothing" from "frame produced but not displayed". Capped.
