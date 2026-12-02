@@ -7,12 +7,15 @@
 #ifdef __PS5__
 
 #include <dlfcn.h>
+#include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <time.h>
+#include <unistd.h>
 
 static const int64_t kSecondsPerDay = 86400;
 
@@ -80,6 +83,27 @@ int dladdr(const void *address, Dl_info *info) {
     (void)address;
     (void)info;
     return 0;
+}
+
+/**
+ * pathconf is in the SDK's link stub but the console does not resolve it: the import stays null and
+ * the first call jumps to address 0. libc++ calls pathconf(".", _PC_PATH_MAX) inside
+ * std::filesystem::current_path(), which the runtime uses at startup. The limits are the FreeBSD ones.
+ * @param path ignored: the limits are the same for every folder of the title
+ * @param name the _PC_* limit asked for
+ * @return the limit, or -1 with errno EINVAL for a name this shim does not know
+ */
+long pathconf(const char *path, int name) {
+    (void)path;
+    switch (name) {
+    case _PC_PATH_MAX:
+        return PATH_MAX;
+    case _PC_NAME_MAX:
+        return NAME_MAX;
+    default:
+        errno = EINVAL;
+        return -1;
+    }
 }
 
 /**

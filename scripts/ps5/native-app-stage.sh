@@ -92,6 +92,10 @@ if [[ -n "$ICON" && -s "$TITLE_ART" ]]; then
     cp "$TITLE_ART" "$APP/sce_sys/pic1.dds"
     rm -f "$APP/sce_sys/snd0.at9"
 fi
+# Without title art of its own the title shows the console's plain background, not the boilerplate's.
+if [[ ! -s "$TITLE_ART" ]]; then
+    rm -f "$APP/sce_sys/pic0.dds" "$APP/sce_sys/pic1.dds" "$APP/sce_sys/snd0.at9"
+fi
 if [[ -n "${PS5_APP_ASSETS:-}" ]]; then
     rm -rf "$APP/assets"
     cp -a "$PS5_APP_ASSETS" "$APP/assets"

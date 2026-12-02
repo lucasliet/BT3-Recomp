@@ -38,6 +38,7 @@ extern "C" void ps2xWinHostInfo();             // ps2_win_timer.cpp: [host] cpu 
 
 #if defined(__PS5__)
 extern "C" void ps5_boot_trace(const char *step);   // src/platform/ps5/ps5_boot_trace.c
+extern "C" void ps5_log_main_started(void);          // src/platform/ps5/ps5_log.c
 #endif
 
 namespace
@@ -595,6 +596,9 @@ int main(int argc, char *argv[])
     std::signal(SIGINT, ps2xGsRecordOnSignal);
     std::signal(SIGTERM, ps2xGsRecordOnSignal);
     setupTerminateLogger();
+#if defined(__PS5__)
+    ps5_log_main_started();
+#endif
     bootStep("main entered");
     ps2xFiberSelfTest();   // [fibers] PS2X_FIBERTEST=1: prove the primitive on this toolchain
 
@@ -645,6 +649,7 @@ int main(int argc, char *argv[])
         // PS2X_REVEAL_HIDDEN_MENU_ENTRY=1 by hand to bring the plate back.
         def("PS2X_REVEAL_HIDDEN_MENU_ENTRY", "0");
         setenv("PS2X_DEFAULTED", s_defaulted.c_str(), 1);
+        bootStep("defaults applied");
         // Deliberately NOT defaulted: PS2X_BARSTAT (diagnostic spam), PS2X_TIMERMULT.
     }
 
@@ -679,6 +684,7 @@ int main(int argc, char *argv[])
 #endif
         if (pathObj.empty())
             pathObj = getExecutablePath(argc, argv);
+        bootStep("boot path resolved");
 
         // [boot] The front-end's wall-clock time is user time, not boot time: restart the clock
         // so the [boot] lines still measure the emulator's own startup.
@@ -701,11 +707,13 @@ int main(int argc, char *argv[])
         }
 
         PS2Runtime runtime;
+        bootStep("runtime object constructed");
 #if !defined(PLATFORM_VITA)
         // This hook is to prevent leak rlimgui deps to recompiler etc
         PS2SettingsOverlay settingsOverlay;
         settingsOverlay.setConfigDirectory((getExecutableDirectory() / "savedata").string());
         settingsOverlay.preloadSettings();
+        bootStep("settings preloaded");
 
         // [loglevel] Boot-time diagnostics from [logging] log_level (0..3, default 1).
         // Because env vars are read lazily by the runtime, exporting them here -- before
@@ -715,6 +723,7 @@ int main(int argc, char *argv[])
         // bt3.prev.log when it existed. Never clobbers an env var the user exported.
         {
             const int lvl = PS2SettingsOverlay::getStartupLogLevel();
+            bootStep("log level read");
             const auto exeDir = getExecutableDirectory();
 
             auto enable = [&](const char *name)
@@ -744,7 +753,10 @@ int main(int argc, char *argv[])
                 // output is already going somewhere real: a terminal (keep it readable live) or a
                 // redirect the user set up ("> log 2>&1"), which is already a record.
                 bool alreadyCaptured = false;
-#if defined(_WIN32)
+#if defined(__PS5__)
+                // src/platform/ps5/ps5_log.c already sent stdout and stderr to logs/bt3.log before main.
+                alreadyCaptured = true;
+#elif defined(_WIN32)
                 const HANDLE h = ::GetStdHandle(STD_ERROR_HANDLE);
                 DWORD mode = 0;
                 alreadyCaptured = (h != nullptr && h != INVALID_HANDLE_VALUE
@@ -776,6 +788,7 @@ int main(int argc, char *argv[])
                 }
             }
         }
+        bootStep("log configured");
         runtime.setDebugUiCallbacks(
             [](PS2Runtime &rt, void *userData)
             {
