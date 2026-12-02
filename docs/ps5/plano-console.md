@@ -55,6 +55,51 @@ A memória medida cabe com folga no heap de 1,5 GiB pedido em `ps5_heap_size.c`.
 | Reserva de 3 GiB do IOP podia falhar no console | Fallback para 256 MiB, o tamanho que o Windows sempre usou |
 | Pilha mínima de thread de 2 MiB (valor do Smash) | 8 MiB, o padrão do Linux em que o jogo é validado |
 
+## Primeiros boots no console (2026-12-01/02)
+
+O title foi instalado e aberto num PS5. Em cinco tentativas o boot foi de "cai no `main`" até o
+laço principal do jogo, onde fica em **tela preta sem log**. É aí que o trabalho continua.
+
+| Tentativa | Até onde foi | Causa | Correção |
+|---|---|---|---|
+| 1 | `main entered`, SIGSEGV | Não localizada: o handler não dava registradores | Handler com `sigaction`, pilha alternativa e mais marcos |
+| 2 | `settings preloaded`, SIGSEGV | O `main` redirecionava o `stderr` de novo | No PS5 o `main` não refaz o redirecionamento |
+| 3 | `runtime initialize`, salto para 0 | `pathconf` está no stub do SDK mas o console não resolve; a libc++ chama em `std::filesystem::current_path()` | `pathconf` próprio em `ps5_libc_shims.c` |
+| 4 e 5 | `entering the run loop`, tela preta | Em aberto | Ver abaixo |
+
+O que se aprendeu sobre a plataforma:
+
+- **Imports nulos:** uma função pode existir no stub de link do SDK e não ser resolvida no console.
+  A chamada salta para o endereço 0. No `boot.txt` aparece `rip=0`, e `rdi`/`rsi` são os argumentos,
+  o que basta para identificar a função (foi assim com o `pathconf`). Pode haver outras.
+- **Contexto do sinal:** os registradores ficam seis palavras de 64 bits adiante do que o
+  `ucontext_t` do SDK declara. O handler lê por índice (`ps5_log.c`). `backtrace` dentro do handler
+  derruba o processo.
+- **Endereços:** o title carrega com deslocamento. A linha do crash traz o endereço de `main`;
+  subtraia dele o `main` de `build-ps5/ps5-app/build/llvm-pie.elf` para obter o deslocamento
+  (0x400000 nos testes) e resolva os outros endereços com `llvm-nm`/`llvm-addr2line`.
+- **Title suspenso:** "fechar" voltando para a home deixa o processo vivo. Um `boot.txt` com horário
+  antigo significa que o processo anterior foi retomado; feche pelo botão Options antes de abrir.
+  Com o processo vivo o FTP recusa sobrescrever o `eboot.bin` (erro 550): envie com outro nome e
+  renomeie.
+- **FTP:** o servidor devolve o `eboot.bin` já como ELF, então o tamanho e o hash diferem do arquivo
+  local. Para conferir um envio, procure no arquivo baixado uma string do código novo.
+- **Arte:** o urso de fundo e o som eram do boilerplate (`pic0.dds`, `pic1.dds`, `snd0.at9`). O
+  staging agora os remove quando o title não traz arte própria.
+
+### Em aberto: tela preta e log vazio
+
+O `logs/bt3.log` só recebe a linha de teste escrita antes do `main`; nada do runtime chega lá. Duas
+hipóteses, ainda não separadas: o redirecionamento feito num construtor não vale depois que o
+runtime C termina de subir, ou a thread de flush criada no construtor não roda. O último build
+(enviado, **ainda não aberto**) refaz o redirecionamento e cria a thread dentro do `main`, e a
+thread grava `log: flush thread running` no `boot.txt`.
+
+Próximo passo: abrir esse build, esperar ~20 s e ler `boot.txt` e `logs/bt3.log` com o title aberto.
+Com o log funcionando, a tela preta se investiga pelas linhas `[boot]`, `[winlog]`, `[fps]` e
+`[cdread]`: se `[fps]` anda, o jogo roda e o problema é de GL ou de present (testar `PS2X_GPU=0`);
+se não anda, é o guest que parou (leitura da ISO, timers, threads).
+
 ## Como montar e instalar
 
 ```sh
