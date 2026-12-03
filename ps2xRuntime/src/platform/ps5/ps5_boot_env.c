@@ -73,6 +73,9 @@ __attribute__((constructor(102))) static void ps5_boot_env_constructor(void) {
     ps5_apply_env_file(kEnvFile);
     setenv("PS2X_EXEDIR", PS5_TITLE_DIR, 0);
     setenv("PS2X_NOFRONTEND", "1", 0);
+    /* The console's GL driver replays a fight slower than the game publishes frames; without the wait
+     * the present thread shows one 16-frame catch-up at a time (see [pubwait] in ps2_gs_gpu_renderer.cpp). */
+    setenv("PS2X_GPU_QUEUE_WAIT", "1", 0);
     setenv("PS2X_WINDOW_MODE", "1", 1);
     setenv("PS2X_WINDOW_W", "1920", 1);
     setenv("PS2X_WINDOW_H", "1080", 1);

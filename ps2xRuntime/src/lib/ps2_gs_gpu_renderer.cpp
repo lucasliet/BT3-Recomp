@@ -7271,6 +7271,24 @@ void GsGpuRenderer::swapFrame()
         }
         { ++g_ptFrames; if (ptInit() && g_ptFrames >= ptFrom() && g_ptN < ptMax()) { ++g_ptN; std::fprintf(stderr, "[pt] %lu FRAME %lu seq=%u\n", g_ptN, g_ptFrames, m_writeSeq); } }
     }
+    {   // [pubwait] PS2X_GPU_QUEUE_WAIT=N (default 0 = off): the guest waits here while more than N published
+        // lists are queued. Where the GL thread replays slower than the guest publishes (the PS5 driver costs
+        // tens of microseconds per draw) the queue otherwise sits at its 16-list cap and the present thread
+        // shows one catch-up of 16 frames at a time -- about one presented frame per second in a fight. With
+        // the wait the game slows down instead and every frame it publishes is presented. Bounded at 500 ms so
+        // a stalled GL thread cannot hang the guest.
+        static const size_t s_maxQueued = [](){ const char *v = std::getenv("PS2X_GPU_QUEUE_WAIT");
+                                                return (v && v[0]) ? (size_t)std::strtoul(v, nullptr, 10) : (size_t)0; }();
+        unsigned spins = 0;
+        while (s_maxQueued != 0u && m_pending.size() > s_maxQueued && spins++ < 2500u)
+        {
+            lk.unlock();
+            void *sc = ps2xGuestWaitBegin();
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+            ps2xGuestWaitEnd(sc);
+            lk.lock();
+        }
+    }
 }
 
 bool GsGpuRenderer::hasPendingFrame()
