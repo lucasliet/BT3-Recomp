@@ -1,6 +1,7 @@
 #include "runtime/ps2_audio.h"
 #include "runtime/ps2_memory.h"
 #include "runtime/ps2_host_audio.h"
+#include "runtime/ps2x_settings.h"
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -15,7 +16,7 @@ float PS2AudioBackend::s_masterVolume = 1.0f;
 // [netjump] 1 = audible. Multiplied in at the three mix points, so one flag silences the BGM and
 // the SFX together instead of each needing its own switch.
 float PS2AudioBackend::s_curtainMute = 1.0f;
-float PS2AudioBackend::s_musicVolume = 1.0f;
+float PS2AudioBackend::s_musicVolume = ps2x_settings::Settings{}.music;   // the build default (0.4 on the PS5) holds without a settings.toml
 float PS2AudioBackend::s_sfxVolume = 0.4f;
 
 // [netmenu] game_overrides.cpp: 1 while the net entry keeps the game's SE stream audible even

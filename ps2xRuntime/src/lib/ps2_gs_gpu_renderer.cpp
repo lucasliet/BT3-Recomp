@@ -1,3 +1,4 @@
+#include "runtime/ps2x_settings.h"
 #include "ps2_waitprof.h"   // [waitprof]
 #include <time.h>
 #include <tuple>
@@ -332,7 +333,8 @@ int  GsGpuRenderer::renderScale()
     {
         const char *e = std::getenv("PS2X_RENDER_SCALE");
         if (!e || !e[0]) e = std::getenv("PS2X_RENDERSCALE");   // accept both spellings
-        v = e && e[0] ? std::atoi(e) : 1;
+        // No env and no settings.toml yet (a fresh install): the build's own default, which is 3x on the PS5.
+        v = e && e[0] ? std::atoi(e) : ps2x_settings::Settings{}.renderScale;
         if (v < 1) v = 1; if (v > 4) v = 4;
         g_uiRenderScale.store(v, std::memory_order_relaxed);
     }
