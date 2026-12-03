@@ -2270,9 +2270,14 @@ namespace ps2_stubs
                 std::fprintf(stderr, "[movprobe] VIDEO INIT session=%llu mpeg=0x%x haveFrame=%d\n",
                              (unsigned long long)sess, mpegAddr, haveFrame ? 1 : 0);
         }
+#if !defined(PS2X_NO_FFMPEG)
         ::ps2GsEmitFmvFrame(); // publish the movie frame currently in VRAM
+#endif
 
 #if defined(PS2X_NO_FFMPEG)
+        // No picture is ever decoded, so there is no movie frame to publish: the capture would be the
+        // guest's blank picture plus whatever textures share that VRAM page (a screen of garbage on the
+        // console between the logos and the copyright notice).
         // No decoder in this build: a movie can never serve a picture and the guest would poll for
         // one forever (ending the stream early does not release it). Skip the movie the way a player
         // would, with the same pulsed button press the FMV override uses: the guest's skip is
