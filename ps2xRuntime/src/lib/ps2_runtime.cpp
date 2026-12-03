@@ -2400,10 +2400,14 @@ static uint8_t *iopGuestSpace(size_t &sizeOut)
         // budget) gets the 256 MiB space the Windows build has always run with.
         const size_t wanted = s_size;
         s_size = 256u * 1024u * 1024u;
-        p = ::mmap(nullptr, s_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        std::fprintf(stderr, "[iop] %zu-byte guest space reservation failed (errno %d); 256 MiB fallback %s\n",
-                     wanted, errno, p == MAP_FAILED ? "FAILED too" : "mapped");
-        return p == MAP_FAILED ? nullptr : static_cast<uint8_t *>(p);
+        // It comes from the heap, not from mmap: on the PS5 anonymous mappings share the small
+        // flexible-memory budget with thread stacks, and a 256 MiB mapping left std::thread failing
+        // with EAGAIN a few frames into the game.
+        const int reserveErrno = errno;
+        p = std::calloc(1u, s_size);
+        std::fprintf(stderr, "[iop] %zu-byte guest space reservation failed (errno %d); 256 MiB heap fallback %s\n",
+                     wanted, reserveErrno, p == nullptr ? "FAILED too" : "allocated");
+        return static_cast<uint8_t *>(p);
     }();
     sizeOut = s_size;
     return s;

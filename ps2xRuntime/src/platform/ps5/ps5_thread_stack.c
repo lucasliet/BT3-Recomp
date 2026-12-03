@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "ps5_thread_exit.h"
@@ -20,6 +21,8 @@ int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attributes, v
 /* 2 MiB, BattleShip-Remix's figure. The Linux default the game is validated with is 8 MiB, but with
  * that minimum the console refused every guest thread (pthread_create: EAGAIN) on the first boot. */
 static const size_t kMinimumStackSize = 2u * 1024u * 1024u;
+/* Tried when the console refuses kMinimumStackSize: stacks come out of the flexible-memory budget. */
+static const size_t kFallbackStackSize = 512u * 1024u;
 
 struct ps5_thread_start {
     void *(*start)(void *);
@@ -67,6 +70,11 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attributes, v
     thread_start->start = start;
     thread_start->argument = argument;
     int result = __real_pthread_create(thread, &sized, run_thread_start, thread_start);
+    if (result == EAGAIN && pthread_attr_setstacksize(&sized, kFallbackStackSize) == 0) {
+        fprintf(stderr, "[ps5] pthread_create: EAGAIN with a %zu-byte stack, retrying with %zu\n",
+                (size_t)kMinimumStackSize, (size_t)kFallbackStackSize);
+        result = __real_pthread_create(thread, &sized, run_thread_start, thread_start);
+    }
     if (result != 0) {
         free(thread_start);
     }
