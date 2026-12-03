@@ -709,6 +709,9 @@ extern "C" int ps2xNetServeSwapRead(unsigned long long slotId, unsigned long lon
                     b0 = static_cast<uint8_t>(b0 & ~0x08u); // START
                     b1 = static_cast<uint8_t>(b1 & ~0x40u); // CROSS
                 }
+                // The memory card prompt defaults to "No"; without LEFT the run loops on it forever.
+                if ((n % 180u) >= 90u && (n % 180u) < 102u)
+                    b0 = static_cast<uint8_t>(b0 & ~0x80u); // LEFT
             }
             else
             {
