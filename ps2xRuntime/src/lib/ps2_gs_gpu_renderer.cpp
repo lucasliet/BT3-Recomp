@@ -1959,6 +1959,27 @@ namespace {
         bound = id;
     }
 
+    /**
+     * Queues `count` identical opaque-black rectangles of `w` x `h` at the origin as one driver draw. GL blends
+     * overlapping primitives of a draw in order, so repeated blend passes need no flush between them; one
+     * rlBegin block also keeps every rectangle at the same depth, as a flush per rectangle did.
+     */
+    void drawStackedRects(float w, float h, int count)
+    {
+        bt3rlCheckRenderBatchLimit(4 * count);
+        bt3rlSetTexture(g_white.id);
+        bt3rlBegin(BT3RL_QUADS);
+        bt3rlColor4ub(0, 0, 0, 255);
+        bt3rlNormal3f(0.0f, 0.0f, 1.0f);
+        for (int i = 0; i < count; ++i)
+        {
+            bt3rlTexCoord2f(0.5f, 0.5f);
+            bt3rlVertex2f(0.0f, 0.0f); bt3rlVertex2f(0.0f, h); bt3rlVertex2f(w, h); bt3rlVertex2f(w, 0.0f);
+        }
+        bt3rlEnd();
+        bt3rlSetTexture(0);
+    }
+
     bool isFighterDraw(const GsGpuRenderer::DrawCmd &c) { return c.isTriangle && c.srcPsm == 20u && c.srcClutTbp >= 15360u && c.srcClutTbp < 15400u && !c.isTransfer; }
     void blobAccumulate(const GsGpuRenderer::DrawCmd &c) { BlobAcc &a = accFor(g_curGen); for (int i = 0; i < 3; ++i) { a.X.push_back(c.tri[i].x); a.Y.push_back(c.tri[i].y); a.Z.push_back(c.tri[i].z); } }
     void blobCompute(const BlobAcc &acc)
@@ -10585,11 +10606,8 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
                 bt3rlSetBlendFactorsSeparate(1, 1, 0x0304 /*DST_ALPHA*/, 1 /*ONE*/,
                                           0x8006, 0x8006);
                 bt3rlSetBlendMode(BT3RL_BLEND_CUSTOM_SEPARATE);
-                for (int dp = 0; dp < 8; ++dp)
-                {
-                    bt3DrawRectangle(0, 0, (int)bw + 2, 56, Color{0, 0, 0, 255});
-                    flushBatch(__LINE__);
-                }
+                drawStackedRects((float)((int)bw + 2), 56.0f, 8);
+                flushBatch(__LINE__);
                 bt3rlColorMask(true, true, true, true);
                 curBlendOn = -1; curBlendEq = -1; curBlendFix = -1;   // force blend reapply
                 static int s_dbn = 0;
