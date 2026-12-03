@@ -17,7 +17,9 @@
  */
 #ifdef __PS5__
 
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 
 void ps5_boot_trace(const char *step);
@@ -30,6 +32,7 @@ static const char *const kInstalledBootElf = PS5_TITLE_DIR "/data/Modules/BOOT";
  * data/BIN/DBZP.BIN, which the guest opens as a host file. */
 static const char *const kDiscBootElf = PS5_TITLE_DIR "/data/SLUS_216.78";
 static const char *const kDiscImage = PS5_TITLE_DIR "/data/game.iso";
+static const char *const kEnvFile = PS5_TITLE_DIR "/ps2x_env.txt";
 
 /**
  * Tells whether a regular file exists at path.
@@ -41,7 +44,33 @@ static int ps5_file_exists(const char *path) {
     return stat(path, &info) == 0 && S_ISREG(info.st_mode);
 }
 
+/**
+ * Applies the optional environment file of the title folder: one NAME=VALUE per line, blank lines
+ * and lines starting with '#' ignored. A console title has no command line or shell, so this is how
+ * the runtime's PS2X_* levers are set there (copy the file over FTP, no rebuild).
+ * @param path absolute path of the environment file
+ */
+static void ps5_apply_env_file(const char *path) {
+    FILE *file = fopen(path, "r");
+    if (file == NULL) {
+        return;
+    }
+    char line[512];
+    while (fgets(line, sizeof(line), file) != NULL) {
+        line[strcspn(line, "\r\n")] = '\0';
+        char *separator = strchr(line, '=');
+        if (line[0] == '#' || separator == NULL || separator == line) {
+            continue;
+        }
+        *separator = '\0';
+        setenv(line, separator + 1, 1);
+    }
+    fclose(file);
+    ps5_boot_trace("boot env: ps2x_env.txt applied");
+}
+
 __attribute__((constructor(102))) static void ps5_boot_env_constructor(void) {
+    ps5_apply_env_file(kEnvFile);
     setenv("PS2X_EXEDIR", PS5_TITLE_DIR, 0);
     setenv("PS2X_NOFRONTEND", "1", 0);
     setenv("PS2X_WINDOW_MODE", "1", 1);
