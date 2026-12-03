@@ -117,7 +117,7 @@ cmake --build build-ps5 --target ps2x_ps5_title -j 16
 
 # dados do jogo na pasta do title e envio
 scripts/ps5/stage-game-data.sh /caminho/bt3-usa.iso
-scripts/ps5/deploy.sh <ip-do-ps5> dist/ps5/PPSA99265
+scripts/ps5/deploy.sh <ip-do-ps5> dist/ps5/PPSA91678
 ```
 
 Copiar `.toolchain/ps5` do BattleShip-Remix funciona (mesmo `packages.lock`): rode
@@ -135,8 +135,8 @@ O title lê os dados de `/app0/data`, em um de dois formatos (`ps5_boot_env.c`):
 Arquivos na pasta do title, lidos por FTP:
 
 ```sh
-scripts/ps5/fetch-log.sh <ip> /data/homebrew/PPSA99265/boot.txt
-scripts/ps5/fetch-log.sh <ip> /data/homebrew/PPSA99265/logs/bt3.log
+scripts/ps5/fetch-log.sh <ip> /data/homebrew/PPSA91678/boot.txt
+scripts/ps5/fetch-log.sh <ip> /data/homebrew/PPSA91678/logs/bt3.log
 ```
 
 `boot.txt` é escrito sem buffer, um passo por linha. A última linha diz onde parou:

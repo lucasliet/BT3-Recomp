@@ -7,7 +7,7 @@
 # scripts/ps5/deploy.sh then uploads them with the rest of the title. Both files are the user's own
 # disc content: dist/ is git-ignored and they must never be committed or redistributed.
 #
-# Usage: scripts/ps5/stage-game-data.sh <bt3-usa.iso> [dist/ps5/PPSA99265]
+# Usage: scripts/ps5/stage-game-data.sh <bt3-usa.iso> [dist/ps5/PPSA91678]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -20,7 +20,7 @@ if [[ $# -lt 1 || ! -f "$1" ]]; then
     exit 2
 fi
 ISO="$(realpath "$1")"
-TITLE_DIR="${2:-$ROOT/dist/ps5/PPSA99265}"
+TITLE_DIR="${2:-$ROOT/dist/ps5/PPSA91678}"
 if [[ ! -s "$TITLE_DIR/eboot.bin" ]]; then
     echo "no staged title at $TITLE_DIR (expected eboot.bin); build the ps2x_ps5_title target first" >&2
     exit 2

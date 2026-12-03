@@ -27,8 +27,9 @@ target_include_directories(ps2_runtime PRIVATE "${PS2X_PS5_DIR}")
 # Link-time wraps implemented in src/platform/ps5 (passed to native-app-stage.sh as PS5_EXTRA_WRAPS).
 set(PS2X_PS5_EXTRA_WRAPS "pthread_create lstat getcwd realpath __cxa_thread_atexit_impl" CACHE INTERNAL "PS5 --wrap symbols")
 
-# Placeholder: pick a title ID no other installed homebrew uses before the first package.
-set(PS2X_PS5_TITLE_ID "PPSA99265" CACHE STRING "PS5 title ID for the BT3 title")
+# PPSA plus five digits. 91678 (from SLUS-21678) stays out of the sequential 99xxx homebrew IDs, where
+# another project on the same console already took the previous one by accident.
+set(PS2X_PS5_TITLE_ID "PPSA91678" CACHE STRING "PS5 title ID for the BT3 title")
 
 # The title folder (eboot.bin, sce_sys, sce_module) from the relocatable runner object, staged by
 # scripts/ps5/native-app-stage.sh into dist/ps5/PS2X_PS5_TITLE_ID. The game data (data/) is not part

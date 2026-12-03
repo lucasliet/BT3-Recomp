@@ -43,13 +43,13 @@ Opção nova no desktop: `PS2X_ENABLE_FFMPEG` (padrão `ON`, nada muda no build 
 
 As fases 0 e 1 estão fechadas e a fase 2 foi até onde dá sem o console: o `ps2EntryRunner` com o
 código gerado do jogo compila para o PS5 e o alvo `ps2x_ps5_title` monta a pasta do title
-(`dist/ps5/PPSA99265`, com `eboot.bin`). O title ainda não foi executado num PS5.
+(`dist/ps5/PPSA91678`, com `eboot.bin`). O title ainda não foi executado num PS5.
 
 ```sh
 scripts/ps5/configure.sh
 cmake --build build-ps5 --target ps2x_ps5_title -j 16
-scripts/ps5/stage-game-data.sh /caminho/bt3-usa.iso      # ELF + ISO em dist/ps5/PPSA99265/data
-scripts/ps5/deploy.sh <ip-do-ps5> dist/ps5/PPSA99265
+scripts/ps5/stage-game-data.sh /caminho/bt3-usa.iso      # ELF + ISO em dist/ps5/PPSA91678/data
+scripts/ps5/deploy.sh <ip-do-ps5> dist/ps5/PPSA91678
 ```
 
 No PS5 o title boota o jogo direto (sem o front-end), numa janela fixa de 1920x1080, grava
