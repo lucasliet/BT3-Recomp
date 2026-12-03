@@ -13,12 +13,30 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 
 #define PS5_TITLE_DIR "/app0"
 #define PS5_PATH_SIZE 1024
 
 int __wrap_lstat(const char *path, struct stat *out) {
     return stat(path, out);
+}
+
+/*
+ * readlink is not exported to a title: the call lands on a null pointer (the 60 fps table lookup
+ * crashed at start on 2026-12-03). Only /proc/self/exe resolves, to the title's executable; any
+ * other path answers as "not a symbolic link".
+ */
+ssize_t __wrap_readlink(const char *path, char *buffer, size_t size) {
+    static const char executable[] = PS5_TITLE_DIR "/eboot.bin";
+    const size_t length = sizeof executable - 1;
+    if (path == NULL || buffer == NULL || strcmp(path, "/proc/self/exe") != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    const size_t copied = length < size ? length : size;
+    memcpy(buffer, executable, copied);
+    return (ssize_t)copied;
 }
 
 char *__wrap_getcwd(char *buffer, size_t size) {
