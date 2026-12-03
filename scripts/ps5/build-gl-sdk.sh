@@ -50,7 +50,11 @@ if ! step_done ps5-opengl-sdk; then
         bash toolchain/build-opengnm-psbc.sh
         PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK" bash toolchain/build-opengnm-psbc-ps5.sh
         PS5_MESA_CROSS_FILE="$PS5_PAYLOAD_SDK/toolchain/prospero.ini" bash toolchain/build-mesa-ps5.sh
-        bash toolchain/install-ps5-opengl-gl46.sh "$PS5_OPENGL_PREFIX"
+        # Production runtime: per-draw profiling off and draw preparation on two workers
+        # (docs/native-preparation-updates.md). The default profiling build left the console
+        # presenting about one frame per second in a fight (~40 us of driver CPU per draw).
+        PS5_DRAW_PROFILE=0 PS5_DRAW_GPU_TIMESTAMPS=0 PS5_ASYNC_NATIVE_PREP=1 PS5_NATIVE_PREP_WORKERS=2 \
+            bash toolchain/install-ps5-opengl-gl46.sh "$PS5_OPENGL_PREFIX"
         python3 tests/ps5/verify_gl46_link_surface.py
     )
     mark_done ps5-opengl-sdk
