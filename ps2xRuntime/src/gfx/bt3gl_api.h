@@ -94,6 +94,7 @@ using bt3Font = Font;            // [netmenu2d]
 #define bt3rlDisableTexture rlDisableTexture
 #define bt3rlDrawRenderBatchActive rlDrawRenderBatchActive
 #define bt3rlEnableColorBlend rlEnableColorBlend
+#define bt3rlEnableTexture rlEnableTexture
 #define bt3rlEnableDepthMask rlEnableDepthMask
 #define bt3rlEnableDepthTest rlEnableDepthTest
 #define bt3rlEnableFramebuffer rlEnableFramebuffer
@@ -104,6 +105,7 @@ using bt3Font = Font;            // [netmenu2d]
 #define bt3rlLoadIdentity rlLoadIdentity
 #define bt3rlMatrixMode rlMatrixMode
 #define bt3rlNormal3f rlNormal3f
+#define bt3rlNormalRaw3f rlNormalRaw3f
 #define bt3rlOrtho rlOrtho
 #define bt3rlScalef rlScalef
 #define bt3rlScissor rlScissor

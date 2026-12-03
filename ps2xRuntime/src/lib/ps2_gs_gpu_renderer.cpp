@@ -1549,6 +1549,8 @@ namespace
     int g_locFboOne = -1;               // non-indexed FBO sample -> alpha 1.0
     int g_locAScale = -1;               // framebuffer alpha scale (GS byte vs opacity)
     int g_locSubScale = -1;             // PS2X_SUBSCALE: 0x62 subtract magnitude A/B
+    int g_locCel = -1;                  // [celfuse] sampler of the folded subtractive pass
+    constexpr unsigned kCelTextureSlot = 7;   // [celfuse] rlgl's batch only binds units 0..4
     int g_locUViz = -1;                 // PS2X_UVIZ: dump interpolated u
     int g_locTexa = -1;                 // GS TEXA for render-target sources
     int g_locTfx = -1;                  // GS TEX0.TFX
@@ -1648,6 +1650,9 @@ namespace
         "layout(location = 0, index = 1) out vec4 blendAlpha;\n"
         "uniform float uFba;\n"
         "uniform float uForceA;\n"
+        "in vec2 fragCel;\n"      // [celfuse] coordinate of the subtractive pass folded into this draw
+        "in float fragCelOn;\n"
+        "uniform sampler2D uCel;\n"
         "uniform float uZTex;\n"
         "uniform float uZScale;\n"
         "in float fragQ;\n"
@@ -1797,6 +1802,8 @@ namespace
         "  if (uFba > 0.5) { int ab = int(aStore * 255.0 + 0.5) | 128; aStore = float(ab) / 255.0; }\n"
         "  blendAlpha = vec4(aBlend);\n"
         "  finalColor = vec4(clamp(c.rgb * bright * uSubScale, 0.0, 1.0), aStore);\n"
+        // [celfuse] Cd - Cs over the two 8-bit values the separate passes would have blended
+        "  if (fragCelOn > 0.5) finalColor.rgb = (floor(finalColor.rgb * 255.0 + 0.5) - floor(texture(uCel, fragCel).rgb * 255.0 + 0.5)) / 255.0;\n"
         // PS2X_UVIZ: write the interpolated ramp coordinate itself, so the per-pixel u the
         // SAMPLER actually sees can be read back out of the frame and histogrammed.
         "  if (uUViz > 1.5) finalColor = vec4(t.rgb, 1.0);\n"   // [decaldbg 7] the raw sampled texel
@@ -1884,6 +1891,74 @@ namespace {
         const float du = 0.5f / (float)srcTexW, dv = 0.5f / (float)srcTexH;
         for (int i = 0; i < 3; ++i) { tri[i].u -= du; tri[i].v -= dv; }
     }
+    // [celfuse] BT3 cel-shades with two passes over the same strip, interleaved per VU1 kick: an opaque base
+    // draw and a Cd - Cs draw of the same triangles with the cel texture. Each pair changes blend, texture,
+    // mask and TFX, so every command became a driver draw, which the PS5 driver cannot afford. The fused draw
+    // samples both textures and subtracts in the shader, writing what the two passes wrote. PS2X_CELFUSE=0
+    // restores the two passes.
+    constexpr float kCelNormalTag = 2.0f;   // a normalized normal.x never exceeds 1
+    bool celFuseOn() { static const bool v = [](){ const char *e = std::getenv("PS2X_CELFUSE"); return !(e && e[0] == '0'); }(); return v; }
+
+    /** Returns the three vertices of triangle `t` of a (possibly batched) command. */
+    const GsGpuRenderer::Vtx *cmdTriangle(const GsGpuRenderer::DrawCmd &c, uint32_t t)
+    { return t ? &(*c.triMore)[(t - 1u) * 3u] : c.tri; }
+
+    /** True for a textured 3D triangle command of the scene buffers with no per-pixel test of its own. */
+    bool isCelCandidate(const GsGpuRenderer::DrawCmd &c)
+    {
+        return c.isTriangle && !c.isTransfer && !c.isVramBlit && !c.isDecode && !c.isAliasPass && !c.depthOnly
+            && !c.wsHudApplied && !c.srcRendered && c.srcPsm != 27u && c.srcTbp0 != 10752u && c.texKey != 0
+            && (c.destFbp == 0u || c.destFbp == 112u) && c.fst == 0u && !c.dateEnable && !c.alphaTest && c.abe;
+    }
+
+    /** True when `shade` is the subtractive pass that follows the opaque `base` over the same surface state. */
+    bool isCelPair(const GsGpuRenderer::DrawCmd &base, const GsGpuRenderer::DrawCmd &shade)
+    {
+        return isCelCandidate(base) && isCelCandidate(shade)
+            && base.blendMode == 0x64u && base.blendFix >= 0x70 && base.fbmsk == 0u
+            && shade.blendMode == 0x62u && shade.tfx == 1u && shade.fbmsk == 0xFF000000u
+            && base.texKey != shade.texKey && base.triCount == shade.triCount
+            && base.destFbp == shade.destFbp && base.destPsm == shade.destPsm && base.destFbw == shade.destFbw
+            && base.depthTest && shade.depthTest && base.depthFunc == 2u && shade.depthFunc == 2u
+            && base.depthWrite == shade.depthWrite
+            && base.sx == shade.sx && base.sy == shade.sy && base.sw == shade.sw && base.sh == shade.sh;
+    }
+
+    /** True when both passes cover exactly the same pixels and the shading coordinates are usable. */
+    bool sameCelVertices(const GsGpuRenderer::DrawCmd &base, const GsGpuRenderer::DrawCmd &shade)
+    {
+        for (uint32_t t = 0; t < base.triCount; ++t)
+        {
+            const GsGpuRenderer::Vtx *a = cmdTriangle(base, t), *b = cmdTriangle(shade, t);
+            for (int i = 0; i < 3; ++i)
+                if (a[i].x != b[i].x || a[i].y != b[i].y || a[i].z != b[i].z || a[i].q != 1.0f || b[i].q != 1.0f
+                    || !std::isfinite(b[i].u) || !std::isfinite(b[i].v)) return false;
+        }
+        return true;
+    }
+
+    /** Applies the GS CLAMP wrap modes of `c` to texture `id`, flushing queued vertices before a change. */
+    void applyTexWrap(unsigned id, const GsGpuRenderer::DrawCmd &c)
+    {
+        const uint8_t want = static_cast<uint8_t>((c.wrapU << 1) | c.wrapV);
+        if (g_wrapState.get(id) == (int)want) return;
+        flushBatch(__LINE__); // flush queued verts before changing texture params
+        bt3rlTextureParameters(id, BT3RL_TEXTURE_WRAP_S, c.wrapU ? BT3RL_TEXTURE_WRAP_CLAMP : BT3RL_TEXTURE_WRAP_REPEAT);
+        bt3rlTextureParameters(id, BT3RL_TEXTURE_WRAP_T, c.wrapV ? BT3RL_TEXTURE_WRAP_CLAMP : BT3RL_TEXTURE_WRAP_REPEAT);
+        g_wrapState.set(id, want);
+    }
+
+    /** Binds the cel texture to its own unit; `bound` caches the id for the current replay. */
+    void bindCelTexture(unsigned id, unsigned &bound)
+    {
+        if (id == bound) return;
+        flushBatch(__LINE__);
+        bt3rlActiveTextureSlot(kCelTextureSlot);
+        bt3rlEnableTexture(id);
+        bt3rlActiveTextureSlot(0);
+        bound = id;
+    }
+
     bool isFighterDraw(const GsGpuRenderer::DrawCmd &c) { return c.isTriangle && c.srcPsm == 20u && c.srcClutTbp >= 15360u && c.srcClutTbp < 15400u && !c.isTransfer; }
     void blobAccumulate(const GsGpuRenderer::DrawCmd &c) { BlobAcc &a = accFor(g_curGen); for (int i = 0; i < 3; ++i) { a.X.push_back(c.tri[i].x); a.Y.push_back(c.tri[i].y); a.Z.push_back(c.tri[i].z); } }
     void blobCompute(const BlobAcc &acc)
@@ -7492,11 +7567,17 @@ void GsGpuRenderer::ensureGl(int w, int h)
             "out vec2 fragTexCoord;\n"
             "out vec4 fragColor;\n"
             "out float fragQ;\n"
+            "out vec2 fragCel;\n"
+            "out float fragCelOn;\n"
             "uniform mat4 mvp;\n"
             "void main(){\n"
             "  fragTexCoord = vertexTexCoord;\n"
             "  fragColor = vertexColor;\n"
-            "  fragQ = vertexNormal.x;\n"
+            // [celfuse] normal.x above 1 (impossible for a normalized normal) marks a fused vertex:
+            // yz is then the second coordinate and q is the 1.0 of an ordinary (q,0,1) normal.
+            "  fragCelOn = vertexNormal.x > 1.5 ? 1.0 : 0.0;\n"
+            "  fragCel = vertexNormal.yz;\n"
+            "  fragQ = vertexNormal.x > 1.5 ? 0.70710678 : vertexNormal.x;\n"
             "  gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
             "}\n";
         g_shader = bt3LoadShaderFromMemory(kVertShader, kFragShader); // PS2-modulate FS
@@ -7511,6 +7592,11 @@ void GsGpuRenderer::ensureGl(int w, int h)
         g_locAtst = bt3GetShaderLocation(g_shader, "uAtst");
         g_locAref = bt3GetShaderLocation(g_shader, "uAref");
         g_locTcc  = bt3GetShaderLocation(g_shader, "uTcc");
+        {   // [celfuse] the cel texture lives on a fixed unit, outside the ones rlgl's batch binds
+            g_locCel = bt3GetShaderLocation(g_shader, "uCel");
+            const int unit = static_cast<int>(kCelTextureSlot);
+            if (g_locCel >= 0) bt3SetShaderValue(g_shader, g_locCel, &unit, BT3_SHADER_UNIFORM_INT);
+        }
         g_locAlphaFix = bt3GetShaderLocation(g_shader, "uAlphaFix");
         { int l2 = bt3GetShaderLocation(g_shader, "uASplit");
           const float v2 = [](){ const char *v = std::getenv("PS2X_ASPLIT");
@@ -10328,9 +10414,13 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
         return true; }();
     const bool hoistOk = s_glHoist && !groundShadowOn();
     bool hoistAll = false;
+    size_t celSkip = 0;          // [celfuse] 1 when this command also drew the next one
+    unsigned celBound = 0;       // [celfuse] texture currently on kCelTextureSlot
+    const bool celUsable = celFuseOn() && hoistOk && g_locCel >= 0 && !ps2x::gfx::GsGlActive();
     for (size_t ci = ciStart; ci < ciEnd;
-         (!hoistAll && ti + 1u < (size_t)DC[ci].triCount) ? (void)++ti : (void)(ti = 0, ++ci))
+         (!hoistAll && ti + 1u < (size_t)DC[ci].triCount) ? (void)++ti : (void)(ti = 0, ci += 1u + celSkip))
     {
+        celSkip = 0;
         const uint32_t nTri = DC[ci].triCount;
         if (ti == 0u) gsSwitch(gsClassOf(DC[ci]));   // [gpusplit]
         if (ti == 0u) loopSplitMark(loopSplitClassOf(DC[ci]));   // [loopsplit]
@@ -15532,17 +15622,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
         static const bool s_fboWrap = [](){ const char *v = std::getenv("PS2X_FBOWRAP");
                                             return !(v && v[0] == '0'); }();
         if ((!fromFbo || s_fboWrap) && c.texKey != 0 && tex.id != 0 && tex.id != g_white.id)
-        {
-            auto &s_wrapState = g_wrapState; // tex.id -> (wrapU<<1)|wrapV
-            const uint8_t want = static_cast<uint8_t>((c.wrapU << 1) | c.wrapV);
-            if (s_wrapState.get(tex.id) != (int)want)
-            {
-                flushBatch(__LINE__); // flush queued verts before changing texture params
-                bt3rlTextureParameters(tex.id, BT3RL_TEXTURE_WRAP_S, c.wrapU ? BT3RL_TEXTURE_WRAP_CLAMP : BT3RL_TEXTURE_WRAP_REPEAT);
-                bt3rlTextureParameters(tex.id, BT3RL_TEXTURE_WRAP_T, c.wrapV ? BT3RL_TEXTURE_WRAP_CLAMP : BT3RL_TEXTURE_WRAP_REPEAT);
-                s_wrapState.set(tex.id, want);
-            }
-        }
+            applyTexWrap(tex.id, c);
         if (c.destFbp == 224u && c.texKey != 0) g_f224Mark = 10;
         {   // [reach] how many textured f224 draws get THIS far? The routing branch counted 16
             // per buffer; if fewer arrive here, they are dropped between routing and the emit and
@@ -18532,6 +18612,21 @@ if (done.size() < 14 && !done.count(c.texKey))
                 }
             }
             if (c.texKey != 0 && c.srcTbp0 >= 13000u && c.srcTbp0 < 14100u) ++g_charSingleN;
+            const DrawCmd *celShade = nullptr;
+            // [celfuse] only when one body covers the whole command, and never for the list's last pair, so the
+            // end-of-list hooks still run.
+            if (celUsable && !fromFbo && (nTri == 1u || hoistAll) && ci + 2u < ciEnd
+                && isCelPair(DC[ci], DC[ci + 1u]) && sameCelVertices(DC[ci], DC[ci + 1u]))
+            {
+                const auto celIt = g_glTex.find(DC[ci + 1u].texKey);
+                if (celIt != g_glTex.end() && celIt->second.id != tex.id)
+                {
+                    celShade = &DC[ci + 1u];
+                    ps2xApplyTexFilter(celIt->second, celShade->bilinear || ps2xForceBilinear());
+                    applyTexWrap(celIt->second.id, *celShade);
+                    bindCelTexture(celIt->second.id, celBound);
+                }
+            }
             applyAlphaFix(tex.id);   // [texreplace] BEFORE the bind -- see applyAlphaFix
             ps2xApplyTexFilter(tex, c.bilinear
                     // [maskpoint] narrowed back to the alpha-only MASK writers: the per-draw
@@ -18699,13 +18794,26 @@ if (done.size() < 14 && !done.count(c.texKey))
                 }
                 if (g_dbgDecalCmd == &c && i == 0) { static int n4 = 0; if (n4++ < 6) { auto fit3 = g_fbos.find(336u); if (fit3 != g_fbos.end()) { int prevFb = 0, att = -1, attType = -1; glGetIntegerv(0x8CA6, &prevFb); glBindFramebuffer(0x8D40, fit3->second.rt.id); glGetFramebufferAttachmentParameteriv(0x8D40, 0x8CE0, 0x8CD1, &att); glGetFramebufferAttachmentParameteriv(0x8D40, 0x8CE0, 0x8CD0, &attType); glBindFramebuffer(0x8D40, (unsigned)prevFb); std::fprintf(stderr, "[decaldbg]   ATTACH fbp336 fbo=%u colour attachment name=%d type=0x%x | decal samples tex.id=%u (rt.texture.id=%u)\n", fit3->second.rt.id, att, attType, tex.id, fit3->second.rt.texture.id); } } }
                 if (g_dbgDecalCmd == &c && i == 0) { static int n2 = 0; float gt[4] = {-9,-9,-9,-9}, gf = -9, gp = -9, gc = -9, gi = -9, gx = -9, ga = -9, gr = -9, gz = -9, gzs = -9; if (g_locZTex >= 0) glGetUniformfv(g_shader.id, g_locZTex, &gz); { int lz = bt3GetShaderLocation(g_shader, "uZScale"); if (lz >= 0) glGetUniformfv(g_shader.id, lz, &gzs); } if (g_locTexa >= 0) glGetUniformfv(g_shader.id, g_locTexa, gt); if (g_locTcc >= 0) glGetUniformfv(g_shader.id, g_locTcc, &gc); if (g_locIdxMode >= 0) glGetUniformfv(g_shader.id, g_locIdxMode, &gi); if (g_locTfx >= 0) glGetUniformfv(g_shader.id, g_locTfx, &gx); if (g_locAtst >= 0) glGetUniformfv(g_shader.id, g_locAtst, &ga); if (g_locAref >= 0) glGetUniformfv(g_shader.id, g_locAref, &gr); if (g_locFboOne >= 0) glGetUniformfv(g_shader.id, g_locFboOne, &gf); if (g_locPerspQ >= 0) glGetUniformfv(g_shader.id, g_locPerspQ, &gp); if (n2++ < 6000) std::fprintf(stderr, "[decaldbg]   EMIT generic tri: chunk=%d curFbp=%u vflip=%d fromFbo=%d tex.id=%u %dx%d src=%dx%d u/v/q v0=(%.3f,%.3f,%.4f) uRegion=(%.4f,%.4f,%.4f,%.0f) | GL uTexa=(%.2f,%.2f,%.2f,%.2f) cache=(%.2f,%.2f,%.2f,%.2f) uFboOne=%.1f uPerspQ=%.1f uTcc=%.1f uIdxMode=%.1f uTfx=%.1f uAtst=%.1f uAref=%.2f uZTex=%.1f uZScale=%.3f\n", (int)m_chunkMode, curFbp, (int)vflip, (int)fromFbo, tex.id, tex.width, tex.height, (int)c.srcTexW, (int)c.srcTexH, TV[0].u, TV[0].v, TV[0].q, g_curReg[0], g_curReg[1], g_curReg[2], g_curReg[3], gt[0], gt[1], gt[2], gt[3], g_curTexa[0], g_curTexa[1], g_curTexa[2], g_curTexa[3], gf, gp, gc, gi, gx, ga, gr, gz, gzs); }
-                EMIT_N(TV[i].q);   // .x carries the GS q (PS2X_PERSPQ)
+                if (celShade)
+                {   // [celfuse] the shading pass has its own coordinates, half-texel bias included
+                    const Vtx &s = cmdTriangle(*celShade, et)[i];
+                    const bool bias = triHalfOn() && celShade->bilinear && celShade->srcTexW > 0 && celShade->srcTexH > 0;
+                    bt3rlNormalRaw3f(kCelNormalTag, s.u - (bias ? 0.5f / celShade->srcTexW : 0.0f),
+                                     s.v - (bias ? 0.5f / celShade->srcTexH : 0.0f));
+                }
+                else
+                    EMIT_N(TV[i].q);   // .x carries the GS q (PS2X_PERSPQ)
                 // ortho maps window_depth = -z, so pass -z to store the intended depth.
                 if (depthOn) EMIT_V3(TV[i].x + offX, TV[i].y + offY, -TV[i].z);
                 else EMIT_V2(TV[i].x + offX, TV[i].y + offY);
             }
             if (gsgl) { ps2x::gfx::GsGlEmit().End(); ps2x::gfx::GsGlFlush(); } else bt3rlEnd();
             }   // [glhoist] end of the per-triangle emit
+            if (celShade)
+            {
+                bt3rlNormal3f(0.0f, 0.0f, 1.0f);   // the attribute is sticky: later vertices must not inherit the tag
+                celSkip = 1;
+            }
             {   // [decalbatch] consecutive shadow-decal pieces share every GL state and the same FBO texture: keep the
                 // texture bound so rlgl accumulates them in ONE draw entry (one glDrawArrays per run of pieces instead of
                 // one per piece -- 2300 pieces/frame at depth cap 7 cost 30 -> 25 fps otherwise).
