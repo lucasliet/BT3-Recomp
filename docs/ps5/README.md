@@ -41,9 +41,11 @@ Opção nova no desktop: `PS2X_ENABLE_FFMPEG` (padrão `ON`, nada muda no build 
 
 ## Estado
 
-As fases 0 e 1 estão fechadas e a fase 2 foi até onde dá sem o console: o `ps2EntryRunner` com o
+As fases 0 a 2 estão fechadas: o `ps2EntryRunner` com o
 código gerado do jogo compila para o PS5 e o alvo `ps2x_ps5_title` monta a pasta do title
-(`dist/ps5/PPSA91678`, com `eboot.bin`). O title ainda não foi executado num PS5.
+(`dist/ps5/PPSA91678`, com `eboot.bin`). No console (2026-12-03) o title boota e
+entra em luta a cerca de 30 fps; faltam os 60 fps e um defeito de imagem no cenário, descritos em
+`plano-console.md`.
 
 ```sh
 scripts/ps5/configure.sh

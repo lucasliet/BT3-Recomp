@@ -87,21 +87,44 @@ O que se aprendeu sobre a plataforma:
 - **Arte:** o urso de fundo e o som eram do boilerplate (`pic0.dds`, `pic1.dds`, `snd0.at9`). O
   staging agora os remove quando o title não traz arte própria.
 
-### Em aberto: tela preta e log vazio
+## Jogo de pé no console (2026-12-03)
 
-O `logs/bt3.log` só recebe a linha de teste escrita antes do `main`; nada do runtime chega lá. Duas
-hipóteses, ainda não separadas: o redirecionamento feito num construtor não vale depois que o
-runtime C termina de subir, ou a thread de flush criada no construtor não roda. O último build
-(aberto uma vez: tela preta de novo; o `boot.txt` e o log dessa execução **ainda não foram lidos**,
-porque o console foi desligado em seguida) refaz o redirecionamento e cria a thread dentro do `main`, e a
-thread grava `log: flush thread running` no `boot.txt`.
+O title boota, passa dos menus e entra em luta com DualSense e áudio. O que os testes mostraram:
 
-Próximo passo: com o console ligado, ler o `boot.txt` e o `logs/bt3.log` que essa execução deixou
-(valem até o title ser aberto de novo). Se o log continuar vazio, abrir, esperar ~20 s e ler com o
-title aberto.
-Com o log funcionando, a tela preta se investiga pelas linhas `[boot]`, `[winlog]`, `[fps]` e
-`[cdread]`: se `[fps]` anda, o jogo roda e o problema é de GL ou de present (testar `PS2X_GPU=0`);
-se não anda, é o guest que parou (leitura da ISO, timers, threads).
+- **Desempenho é número de chamadas ao driver, não GPU.** Cada flush do rlgl custa cerca de 11 µs no
+  driver do PS5, contra 0,4 µs no radeonsi. O driver precisa do modo de produção
+  (`scripts/ps5/build-gl-sdk.sh`: sem profiling por draw, preparação assíncrona em 2 workers); no
+  modo padrão a tela atualizava uma vez por segundo.
+- **Cel shading fundido** (`791e238`): o jogo desenha cada tira duas vezes (base e sombra
+  subtrativa), intercaladas, e cada par forçava um flush. As duas passadas agora saem num draw, com
+  a conta da sombra no shader. Imagem idêntica no replay; a luta foi de 13–21 para 28–30 fps.
+  `PS2X_CELFUSE=0` desliga.
+- **Faixa de alfa do HUD** (`b35ea0c`): 10 flushes por ajuste viraram 3; o HUD caiu de ~15 mil para
+  ~5 mil flushes/s.
+- **Medir:** `PS2X_RAGSTAT=1`, `PS2X_LOOPSPLIT=1` (custo do laço por classe de comando) e
+  `PS2X_FLUSHCENSUS=1` (linha de origem de cada flush) no `ps2x_env.txt` da pasta do title.
+- **`readlink` não existe para um title** (ponteiro nulo): o modo 60 fps derrubava o boot ao procurar
+  `fps60_sites.txt`. Há um `__wrap_readlink` em `ps5_path_shims.c`.
+- **`PS2X_GS_RECORD` no console deixa a tela preta** (`GAME=0`, sem crash). Causa não investigada;
+  `PS2X_SHOT_DIR` funciona.
+- **Title ID:** `PPSA91678`. O anterior era sequencial e outro projeto instalou por cima dele.
+- **Padrões do build de PS5** (`7e2ed44`): 3x, 60 fps e música a 0,4, no código e não no
+  `settings.toml`.
+
+### Em aberto
+
+- **60 fps na luta.** Com o modo 60 ligado a luta fica em 29–35 fps; o menu segura 60. Por quadro,
+  a lógica do jogo leva 15–18 ms e o laço de desenho ~560 ms/s, com ~13 mil flushes/s. O maior
+  grupo é a geometria (~5.500 flushes/s; a troca da textura de sombra por peça responde por quase
+  um quarto do total). No Linux a mesma luta segura 60.
+- **Cenário borrado só no PS5.** Com as mesmas configurações efetivas, o Linux desenha o cenário
+  com bordas nítidas em 3x e o console não; personagens e HUD saem nítidos nos dois. Não é
+  profundidade de campo (desligada nos dois). Falta uma captura de tela do console
+  (`PS2X_SHOT_DIR`) para comparar.
+- **Mixagem:** a música a 1,0 encobria vozes e efeitos (limitados a 0,4). O padrão foi para 0,4;
+  falta confirmar de ouvido.
+- **Texturas do cenário** têm a resolução do PS2. O caminho é um pacote ampliado em
+  `data/Textures` (o carregador de substituição já existe); falta extrair e ampliar.
 
 ## Como montar e instalar
 
@@ -169,50 +192,43 @@ Variáveis `PS2X_*` não podem ser exportadas no console. Para testar uma, acres
 
 ## Próximos passos
 
-### Fase 2: boot (o que resta)
+### Fase 2: boot
 
-- [ ] Primeiro boot e leitura do `boot.txt`. Corrigir até chegar a `entering the run loop`.
-- [ ] Conferir no log a reserva do IOP (3 GiB ou o fallback) e o heap (`ps5_opengl_heap_size`).
-- [ ] Confirmar que os `--wrap` valem em execução: `lstat`/`getcwd`/`realpath` sem `EPERM`.
-- [ ] Confirmar a listagem de pastas sem `opendir` (memory card em `/app0/savedata`).
-- [ ] Passar dos logos até o título (a abertura é pulada, sem decodificador).
+Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e passa dos logos.
 
 ### Fase 3: jogo de pé
 
-- [ ] DualSense: menus e luta. Definir o atalho do overlay (o botão Create abre o menu do sistema).
-- [ ] Áudio pelo SceAudioOut.
-- [ ] Saves: criar, gravar e reler o memory card.
-- [ ] Overlay de configurações (ImGui) navegável pelo controle; ele usa `directory_iterator` em
-      alguns pontos e pode precisar do `ps2x::hostdir`.
-- [ ] Front-end: hoje fica fora no PS5 (`PS2X_NOFRONTEND`). Decidir se volta, adaptado, ou se as
-      opções ficam só no overlay.
-- [ ] FMVs: compilar o FFmpeg (só MPEG-2 e swscale) para o PS5, ou aceitar a abertura pulada.
-- [ ] Trocar a arte e o som do boilerplate em `sce_sys` (`pic0.dds`, `snd0.at9`).
+- [x] DualSense nos menus e na luta.
+- [x] Áudio (driver `ps5` do SDL2).
+- [ ] Atalho do overlay: clique do touchpad + Options. Falta confirmar no console.
+- [ ] Saves: a leitura do memory card funciona; falta confirmar gravação e releitura.
+- [ ] Overlay de configurações navegável pelo controle.
+- [ ] FMVs: sem decodificador, a abertura é pulada.
 
-### Fase 4: desempenho e estabilidade
+### Fase 4: desempenho e imagem
 
-- [ ] `PS2X_FRAMEPROF`/`PS2X_EEPROF` numa luta; quantos núcleos o title enxerga.
-- [ ] Custo das chamadas GL do replay no Mesa do PS5; `PS2X_FIBERS=1` como alternativa às threads.
-- [ ] Escritas em disco durante a luta (o log já é bufferizado; baixar `log_level` se pesar).
+- [x] Driver em modo de produção; fusão do cel shading; faixa do HUD.
+- [ ] 60 fps na luta: lógica do jogo abaixo de 16 ms e menos flushes de geometria.
+- [ ] Cenário borrado no PS5.
+- [ ] Pacote de texturas ampliadas.
+- [ ] Tirar as linhas de diagnóstico do `ps2x_env.txt` do console.
 
 ### Fase 5: release
 
-- [ ] Title ID definitivo, arte, instruções de instalação.
+- [x] Title ID definitivo (`PPSA91678`).
+- [ ] Arte e instruções de instalação.
 - [ ] Sem CI: o build precisa da ISO, então fica local.
 
 ## Estimativa refeita
 
-A fase 1 saiu bem mais barata do que o previsto (uma lista de 7 arquivos, e não semanas), e metade da
-fase 2 foi feita junto. As estimativas abaixo são minhas e continuam sendo inferência: nenhuma linha
-deste código rodou num PS5.
+Estimativas minhas, a partir do que rodou no console em 2026-12-03.
 
 | Fase | Antes | Agora | Por quê |
 |---|---|---|---|
-| 2: boot | 2 a 4 semanas | 3 dias a 2 semanas | O que falta é depurar o primeiro boot; a margem é o desconhecido do console |
-| 3: jogo de pé | 2 a 4 semanas | 2 a 3 semanas | Input, áudio e saves usam SDL2 já portado; o overlay e o FFmpeg são o trabalho novo |
-| 4: desempenho | 2 a 6 semanas | 2 a 6 semanas | Sem dado novo: o risco do Mesa no PS5 só se mede lá |
-| 5: release | 1 a 2 semanas | 1 semana | Staging e scripts prontos; sem CI |
+| 2: boot | 3 dias a 2 semanas | fechada | Levou dois dias de testes no console |
+| 3: jogo de pé | 2 a 3 semanas | 1 semana | Input e áudio funcionam; restam overlay, saves e FMV |
+| 4: desempenho e imagem | 2 a 6 semanas | 2 a 4 semanas | O replay do GS segura 30 fps; 60 pede cortar mais da metade do custo por quadro |
+| 5: release | 1 semana | 1 semana | Sem mudança |
 
-Total: de 6 a 12 semanas de hobby, contra 2 a 4 meses antes. O ponto de decisão passa a ser a
-fase 4: se o replay do GS não segurar 30 fps no Mesa do PS5, a saída é o renderer Vulkan, que é
-outro projeto.
+O renderer Vulkan deixou de ser a saída prevista: o gargalo medido é chamada ao driver e trabalho de
+CPU por comando, e os dois cedem a fusão de draws.
