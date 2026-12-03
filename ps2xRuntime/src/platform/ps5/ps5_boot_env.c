@@ -26,7 +26,8 @@ void ps5_boot_trace(const char *step);
 
 /* Folder layout written by the desktop front-end's install wizard (data/ extracted from the disc). */
 static const char *const kInstalledBootElf = PS5_TITLE_DIR "/data/Modules/BOOT";
-/* Disc-image layout staged by scripts/ps5/stage-game-data.sh: the boot ELF beside the ISO. */
+/* Disc-image layout staged by scripts/ps5/stage-game-data.sh: the boot ELF beside the ISO, plus
+ * data/BIN/DBZP.BIN, which the guest opens as a host file. */
 static const char *const kDiscBootElf = PS5_TITLE_DIR "/data/SLUS_216.78";
 static const char *const kDiscImage = PS5_TITLE_DIR "/data/game.iso";
 

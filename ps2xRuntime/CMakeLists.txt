@@ -211,6 +211,11 @@ else()
             # The runner is linked with `ld.lld -r`; the GL archive and the system stub libraries SDL2
             # lists (PS5OpenGLCore33, ScePad, SceUserService, SceSystemService) join at title staging.
             set_target_properties(SDL2::SDL2-static PROPERTIES INTERFACE_LINK_LIBRARIES "")
+            # ImGui's built-in gl3w loader dlopens libGL, which a native title cannot do ("Failed to
+            # initialize OpenGL loader!" on the console); GL is linked statically, so it calls it directly.
+            target_include_directories(imgui PRIVATE "${PS5_OPENGL_PREFIX}/include")
+            target_compile_definitions(imgui PRIVATE IMGUI_IMPL_OPENGL_LOADER_CUSTOM GL_GLEXT_PROTOTYPES=1)
+            target_compile_options(imgui PRIVATE "SHELL:-include GL/gl.h" "SHELL:-include GL/glext.h")
         else()
         FetchContent_Declare(
             SDL2
