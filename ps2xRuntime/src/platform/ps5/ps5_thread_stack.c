@@ -7,8 +7,12 @@
  */
 #ifdef __PS5__
 
+#include <errno.h>
 #include <pthread.h>
 #include <stddef.h>
+#include <stdlib.h>
+
+#include "ps5_thread_exit.h"
 
 int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attributes, void *(*start)(void *),
                           void *argument);
@@ -17,10 +21,29 @@ int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attributes, v
  * that minimum the console refused every guest thread (pthread_create: EAGAIN) on the first boot. */
 static const size_t kMinimumStackSize = 2u * 1024u * 1024u;
 
+struct ps5_thread_start {
+    void *(*start)(void *);
+    void *argument;
+};
+
+/**
+ * Thread entry: runs the caller's start routine, then the thread_local destructors while the
+ * thread's TLS block is still alive (see ps5_thread_exit.c).
+ * @param opaque the heap-allocated ps5_thread_start, owned by this call
+ * @return what the start routine returned
+ */
+static void *run_thread_start(void *opaque) {
+    struct ps5_thread_start thread_start = *(struct ps5_thread_start *)opaque;
+    free(opaque);
+    void *result = thread_start.start(thread_start.argument);
+    ps5_thread_local_destructors_run();
+    return result;
+}
+
 /**
  * Creates a thread with the caller's attributes, raising the stack to kMinimumStackSize when the
- * attributes ask for less (or for the default).
- * @return the pthread_create result
+ * attributes ask for less (or for the default), and entering through run_thread_start.
+ * @return the pthread_create result (EAGAIN when the entry record cannot be allocated)
  */
 int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attributes, void *(*start)(void *),
                           void *argument) {
@@ -34,7 +57,19 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attributes, v
     if (pthread_attr_getstacksize(&sized, &stack_size) != 0 || stack_size < kMinimumStackSize) {
         pthread_attr_setstacksize(&sized, kMinimumStackSize);
     }
-    int result = __real_pthread_create(thread, &sized, start, argument);
+    struct ps5_thread_start *thread_start = malloc(sizeof(*thread_start));
+    if (thread_start == NULL) {
+        if (attributes == NULL) {
+            pthread_attr_destroy(&sized);
+        }
+        return EAGAIN;
+    }
+    thread_start->start = start;
+    thread_start->argument = argument;
+    int result = __real_pthread_create(thread, &sized, run_thread_start, thread_start);
+    if (result != 0) {
+        free(thread_start);
+    }
     if (attributes == NULL) {
         pthread_attr_destroy(&sized);
     }

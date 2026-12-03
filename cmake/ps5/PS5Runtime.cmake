@@ -16,6 +16,7 @@ set(PS2X_PS5_RUNNER_SOURCES
     "${PS2X_PS5_DIR}/ps5_heap_size.c"
     "${PS2X_PS5_DIR}/ps5_log.c"
     "${PS2X_PS5_DIR}/ps5_path_shims.c"
+    "${PS2X_PS5_DIR}/ps5_thread_exit.c"
     "${PS2X_PS5_DIR}/ps5_thread_stack.c")
 target_sources(ps2EntryRunner PRIVATE ${PS2X_PS5_RUNNER_SOURCES})
 set_source_files_properties(${PS2X_PS5_RUNNER_SOURCES} PROPERTIES
@@ -24,7 +25,7 @@ set_source_files_properties(${PS2X_PS5_RUNNER_SOURCES} PROPERTIES
 target_include_directories(ps2_runtime PRIVATE "${PS2X_PS5_DIR}")
 
 # Link-time wraps implemented in src/platform/ps5 (passed to native-app-stage.sh as PS5_EXTRA_WRAPS).
-set(PS2X_PS5_EXTRA_WRAPS "pthread_create lstat getcwd realpath" CACHE INTERNAL "PS5 --wrap symbols")
+set(PS2X_PS5_EXTRA_WRAPS "pthread_create lstat getcwd realpath __cxa_thread_atexit_impl" CACHE INTERNAL "PS5 --wrap symbols")
 
 # Placeholder: pick a title ID no other installed homebrew uses before the first package.
 set(PS2X_PS5_TITLE_ID "PPSA99265" CACHE STRING "PS5 title ID for the BT3 title")
