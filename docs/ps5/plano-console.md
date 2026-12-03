@@ -92,10 +92,13 @@ O que se aprendeu sobre a plataforma:
 O `logs/bt3.log` só recebe a linha de teste escrita antes do `main`; nada do runtime chega lá. Duas
 hipóteses, ainda não separadas: o redirecionamento feito num construtor não vale depois que o
 runtime C termina de subir, ou a thread de flush criada no construtor não roda. O último build
-(enviado, **ainda não aberto**) refaz o redirecionamento e cria a thread dentro do `main`, e a
+(aberto uma vez: tela preta de novo; o `boot.txt` e o log dessa execução **ainda não foram lidos**,
+porque o console foi desligado em seguida) refaz o redirecionamento e cria a thread dentro do `main`, e a
 thread grava `log: flush thread running` no `boot.txt`.
 
-Próximo passo: abrir esse build, esperar ~20 s e ler `boot.txt` e `logs/bt3.log` com o title aberto.
+Próximo passo: com o console ligado, ler o `boot.txt` e o `logs/bt3.log` que essa execução deixou
+(valem até o title ser aberto de novo). Se o log continuar vazio, abrir, esperar ~20 s e ler com o
+title aberto.
 Com o log funcionando, a tela preta se investiga pelas linhas `[boot]`, `[winlog]`, `[fps]` e
 `[cdread]`: se `[fps]` anda, o jogo roda e o problema é de GL ou de present (testar `PS2X_GPU=0`);
 se não anda, é o guest que parou (leitura da ISO, timers, threads).
