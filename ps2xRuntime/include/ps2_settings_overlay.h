@@ -26,7 +26,11 @@ public:
         // ps2x_settings::Settings::achievements.
         bool achievements = true;
         float masterVolume = 1.0f;
+#if defined(__PS5__)
+        float musicVolume = 0.4f;   // [ps5] same defaults as ps2x::Settings
+#else
         float musicVolume = 1.0f;
+#endif
         float sfxVolume = 0.4f;
         bool gpuRenderer = true;
         // [renderer] 0 = OpenGL (New: our own gfx::gl present), 1 = software rasterizer, 2 = paraLLEl-GS
@@ -48,7 +52,11 @@ public:
         bool halfTexel = true;
         bool skipPost = true;
         bool skipStaleVram = true;
+#if defined(__PS5__)
+        int renderScale = 3;
+#else
         int renderScale = 1; // built-in internal resolution multiplier derived from the window size: 720p=1x, 1080p=2x, 1440p+=3x
+#endif
         float deadzone = 0.15f;
         bool rumble = true;          // [rumble] launcher Pads page: controller vibration on/off
         int rumbleStrength = 100;    // [rumble] in %, 100 = the game's own strengths
@@ -58,7 +66,11 @@ public:
         bool texPack = false;   // [texreplace] use the PCSX2 replacement pack when one is indexed (default OFF)
         bool introVideo = true; // [texui] 4K opening-video override when the pack ships it (applies on restart)
         int buttonLayout = 1;   // [texui] 0 = PS2 (Original Buttons), 1 = Xbox (Xbox Layout); applies on restart
+#if defined(__PS5__)
+        bool fps60 = true;
+#else
         bool fps60 = false;   // [fps60] 60 fps mode: fight step 1 + the pacing table (applies between fights)
+#endif
     // [perf] Show the live fps / frame-time / GPU-busy block in this tab's STATUS section. Off by
     // default because the GPU side costs a timing query per draw call.
     bool showPerf = false;

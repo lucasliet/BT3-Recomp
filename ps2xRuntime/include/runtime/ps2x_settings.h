@@ -18,7 +18,13 @@ namespace ps2x_settings
     struct Settings
     {
         float master = 1.0f;
+#if defined(__PS5__)
+        // [ps5] the console has no launcher to pick these, and it has the headroom: 3x internal resolution, the 60 fps
+        // fight mode, and music at the level of the capped voices/effects (at 1.0 it drowned them, 2026-12-03).
+        float music = 0.4f;
+#else
         float music = 1.0f;
+#endif
         float sfx = 0.4f;
 
 #if defined(_WIN32)
@@ -42,7 +48,11 @@ namespace ps2x_settings
         bool halfTexel = true;
         bool skipPost = true;
         bool skipStaleVram = true;
+#if defined(__PS5__)
+        int renderScale = 3;
+#else
         int renderScale = 1;
+#endif
         bool outline = false;
         int inkStrength = 199;
         int inkWidth = 100;
@@ -76,7 +86,11 @@ namespace ps2x_settings
         bool texPack = false;
         bool introVideo = true;
             int buttonLayout = 1;
+#if defined(__PS5__)
+        bool fps60 = true;
+#else
         bool fps60 = false;
+#endif
         // [perf] Live fps / frame-time / GPU-busy readout in the overlay's Video tab. Off by default:
         // the GPU side costs a timing query per draw call, and nothing should pay that unless someone
         // is reading the numbers. Not env-guarded -- there is no env for it, it is purely a view.
