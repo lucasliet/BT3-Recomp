@@ -251,6 +251,11 @@ namespace ps2x_pad
                 s.btn[kBtnX]     = b(SDL_CONTROLLER_BUTTON_X);
                 s.btn[kBtnY]     = b(SDL_CONTROLLER_BUTTON_Y);
                 s.btn[kBtnBack]  = b(SDL_CONTROLLER_BUTTON_BACK);
+#if defined(__PS5__)
+                // [ps5] The system keeps the Create button, so SDL's PS5 driver reports no "back".
+                // The touchpad click stands in for Select (and with it the Select+Start overlay combo).
+                s.btn[kBtnBack] |= b(SDL_CONTROLLER_BUTTON_TOUCHPAD);
+#endif
                 s.btn[kBtnGuide] = b(SDL_CONTROLLER_BUTTON_GUIDE);
                 s.btn[kBtnStart] = b(SDL_CONTROLLER_BUTTON_START);
                 s.btn[kBtnLS]    = b(SDL_CONTROLLER_BUTTON_LEFTSTICK);
