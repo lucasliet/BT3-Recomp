@@ -4462,7 +4462,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
         // dispatchGuestBranch IS hit every iteration, so release the lock + yield
         // here periodically to let other guest threads make progress.
         uint64_t &s_nestedFairness = g_cadNestedFairness;   // [rollback] cadence counter (file scope)
-        constexpr uint64_t kNestedFairnessInterval = 256u;
+        static const uint64_t kNestedFairnessInterval = [](){ const char *v = std::getenv("PS2X_NESTFAIR"); const long n = v ? std::atol(v) : 0; return n > 0 ? (uint64_t)n : uint64_t{256}; }();
         ++g_cadBranchesSinceTick;   // [tickbusy]
         if ((++s_nestedFairness % kNestedFairnessInterval) == 0u)
         {

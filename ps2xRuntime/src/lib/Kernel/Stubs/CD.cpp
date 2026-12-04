@@ -3,6 +3,8 @@
 #include "ps2_compat.h"
 #include <atomic>
 #include <mutex>
+#include <functional>
+#include <thread>
 #include <cstdio>
 #include "Common.h"
 #include "CD.h"
@@ -116,8 +118,10 @@ namespace ps2_stubs
         }
         {
             static std::atomic<uint32_t> s_cdrd{0};
-            if (s_cdrd.fetch_add(1) < 40u)
-                std::cerr << "[cdRead] lbn=0x" << std::hex << a0 << " sectors=0x" << a1 << " dst=0x" << a2 << std::dec << std::endl;
+            // One fprintf per line: the << chain interleaved with other threads' output on the console log.
+            if (s_cdrd.fetch_add(1) < 80u)
+                std::fprintf(stderr, "[cdRead] lbn=0x%x sectors=0x%x dst=0x%x ra=0x%x a3=0x%x host=%zx\n", a0, a1, a2,
+                             getRegU32(ctx, 31), getRegU32(ctx, 7), std::hash<std::thread::id>{}(std::this_thread::get_id()) & 0xffffu);
         }
 
         // [menuhex] PS2X_MENUHEX=1: hex-dump first 128 bytes of every sceCdRead into guest RAM,
