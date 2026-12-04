@@ -7767,11 +7767,15 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
         RagStat() : active(on()) { if (active) { t0 = std::chrono::steady_clock::now(); tp = t0; } }
         void phase(int k) { if (active && k >= 0 && k < kPh) { const auto t = std::chrono::steady_clock::now(); ph[k] += std::chrono::duration<double, std::milli>(t - tp).count(); tp = t; } }
         void markLoop(size_t cnt) { if (active) { phase(kPh - 1); t1 = std::chrono::steady_clock::now(); n = cnt; } }
-        void markEnd() { if (active) t2 = std::chrono::steady_clock::now(); }
+        void markEnd() { if (active) { t2 = std::chrono::steady_clock::now(); tp = t2; } }
+        enum { kEp = 7 }; double ep[kEp] = {};
+        void epi(int k) { if (active && k >= 0 && k < kEp) { const auto t = std::chrono::steady_clock::now(); ep[k] += std::chrono::duration<double, std::milli>(t - tp).count(); tp = t; } }
         ~RagStat() {
             if (!active) return;
             static double pro = 0, loop = 0, epi = 0; static unsigned long calls = 0, cmds = 0, early = 0; static double phs[kPh] = {};
             for (int k = 0; k < kPh; ++k) phs[k] += ph[k];
+            static double eps[kEp] = {};
+            for (int k = 0; k < kEp; ++k) eps[k] += ep[k];
             static auto last = std::chrono::steady_clock::now();
             const auto te = std::chrono::steady_clock::now();
             auto ms = [](auto a, auto b){ return std::chrono::duration<double, std::milli>(b - a).count(); };
@@ -7784,7 +7788,9 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
                              calls, early, cmds, pro, loop, epi, calls ? pro * 1000.0 / calls : 0.0, calls ? loop * 1000.0 / calls : 0.0, calls ? epi * 1000.0 / calls : 0.0);
                 std::fprintf(stderr, "[ragstat-pro] ms/s: stage=%.1f swap=%.1f upsel=%.1f uploads=%.1f interp=%.1f census=%.1f views=%.1f concat=%.1f passes=%.1f latch=%.1f wshud=%.1f rest=%.1f\n",
                              phs[0], phs[1], phs[2], phs[3], phs[4], phs[5], phs[6], phs[7], phs[8], phs[9], phs[10], phs[11]);
-                pro = loop = epi = 0; calls = cmds = early = 0; for (int k = 0; k < kPh; ++k) phs[k] = 0;
+                std::fprintf(stderr, "[ragstat-epi] ms/s: tail+endmode=%.1f texdiag+latch=%.1f dbpresent=%.1f outsel=%.1f diag=%.1f writeback=%.1f rest=%.1f\n",
+                             eps[0], eps[1], eps[2], eps[3], eps[4], eps[5], eps[6]);
+                pro = loop = epi = 0; calls = cmds = early = 0; for (int k = 0; k < kPh; ++k) phs[k] = 0; for (int k = 0; k < kEp; ++k) eps[k] = 0;
             }
         }
     } ragStat;
@@ -19286,6 +19292,7 @@ if (done.size() < 14 && !done.count(c.texKey))
     // PS2X_TEXDIAG: per-frame draw census -> pin WHY the battle is black in GPU. Logs how draws
     // to the display buffer resolve their texture (fromFbo / decoded / missing / untextured), and
     // whether the source FBOs actually exist. Cheap (no pixel readback), throttled.
+    ragStat.epi(0);
     {
         static const bool s_td = [](){ const char *v = std::getenv("PS2X_TEXDIAG"); return v && v[0] && v[0] != '0'; }();
         static int s_tn = 0;
@@ -19381,6 +19388,7 @@ if (done.size() < 14 && !done.count(c.texKey))
             }
         }
     }
+    ragStat.epi(1);
     {
         static const bool s_dbp = [](){ const char *v = std::getenv("PS2X_DBPRESENT"); return !(v && v[0] == '0'); }();
         if (s_dbp && !s_atlas)
@@ -19436,6 +19444,7 @@ if (done.size() < 14 && !done.count(c.texKey))
     // Present the display buffer's FBO (or, in atlas mode, the display slot within the atlas).
     unsigned int outId = 0;
     m_presentSrcX = 0; m_presentSrcY = 0;
+    ragStat.epi(2);
     {   // Staleness guard: with the SWOUTLINE bracket active the latch engaged once and then
         // FROZE (fight frames byte-identical; live: "arena flickering"). A latch that has not
         // recaptured within the last few presents is not a completed-frame source any more --
@@ -19490,6 +19499,7 @@ if (done.size() < 14 && !done.count(c.texKey))
     // (TEXTURE_FIXES.md fix 5 — conditional drawFBW!=dispFBW re-stride — was tried here
     // 2026-07-31 and reverted: broke rendering in testing, same as the blanket version.)
 
+    ragStat.epi(3);
     {   // [fboprobe] PS2X_FBOPROBE=1: is the HUD actually IN the display FBO at end of frame?
         // The splitscreen texture loss has the draws provably in the GS stream and every drop
         // counter at zero, and per-draw tracing proved too easy to get wrong (three filter bugs,
@@ -19973,6 +19983,7 @@ if (done.size() < 14 && !done.count(c.texKey))
     // Runs at end of frame on the render thread: the guest sees the bytes next frame, which is
     // the one-frame latency a PBO path would have anyway. Only pages that indexed draws actually
     // sampled from rendered memory are served -- measured as fbp224 (94%) and fbp112.
+    ragStat.epi(4);
     {
         static const bool s_wb = [](){ const char *v = std::getenv("PS2X_WRITEBACK"); return v && v[0] && v[0] != '0'; }();
         if (s_wb && !g_wbWanted.empty())
@@ -20099,6 +20110,7 @@ if (done.size() < 14 && !done.count(c.texKey))
     // downstream (the fbp224 mask, shadows, DoF) is built by reading fbp0's alpha as a PSMT8H
     // index through a CLUT, so if this is zero the whole chain is blank. Measured directly rather
     // than inferred from an older chaindiag line.
+    ragStat.epi(5);
     {
         static const bool s_ad = [](){ const char *v = std::getenv("PS2X_ALPHADIAG"); return v && v[0] && v[0] != '0'; }();
         // PS2X_ALPHADIAG=<N>: sample every N frames (default 120). A REPLAY renders only ~4
@@ -20210,6 +20222,7 @@ if (done.size() < 14 && !done.count(c.texKey))
     // path, which reads an empty GL buffer in native mode (a black frame -> flicker).
     if (ps2x::gfx::Texture *pt = d3dFboTexForGl(outId)) g_d3dPresentTex = pt;
 #endif
+    ragStat.epi(6);
     return outId;
 }
 
