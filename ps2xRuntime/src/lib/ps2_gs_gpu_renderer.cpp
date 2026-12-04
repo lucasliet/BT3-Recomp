@@ -15767,7 +15767,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
             extern bool g_replayInWindow;
             static const double s_dlAt = [](){ const char *v = std::getenv("PS2X_DRAWLOG_AT"); return v && v[0] ? std::atof(v) : -1.0; }();
             static const auto s_dlT0 = std::chrono::steady_clock::now();
-            const double dlElapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - s_dlT0).count();
+            const double dlElapsed = s_dlAt >= 0.0 ? std::chrono::duration<double>(std::chrono::steady_clock::now() - s_dlT0).count() : 0.0;
             if ((s_dl && g_replayInWindow) || (s_dlLive >= 0 && s_dlSeen > (unsigned long)s_dlLive && s_dlSeen < (unsigned long)s_dlLive + 3000)
                 || (s_dlAt >= 0.0 && dlElapsed >= s_dlAt && dlElapsed < s_dlAt + 2.0))
             {

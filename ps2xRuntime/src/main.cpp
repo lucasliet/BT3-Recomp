@@ -39,6 +39,7 @@ extern "C" void ps2xWinHostInfo();             // ps2_win_timer.cpp: [host] cpu 
 #if defined(__PS5__)
 extern "C" void ps5_boot_trace(const char *step);   // src/platform/ps5/ps5_boot_trace.c
 extern "C" void ps5_log_main_started(void);          // src/platform/ps5/ps5_log.c
+extern "C" void ps5_log_clock_cost(void);            // src/platform/ps5/ps5_clock_probe.c
 #endif
 
 namespace
@@ -598,6 +599,7 @@ int main(int argc, char *argv[])
     setupTerminateLogger();
 #if defined(__PS5__)
     ps5_log_main_started();
+    ps5_log_clock_cost();
 #endif
     bootStep("main entered");
     ps2xFiberSelfTest();   // [fibers] PS2X_FIBERTEST=1: prove the primitive on this toolchain
