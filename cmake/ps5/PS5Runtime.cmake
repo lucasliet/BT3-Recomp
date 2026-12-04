@@ -17,6 +17,7 @@ set(PS2X_PS5_RUNNER_SOURCES
     "${PS2X_PS5_DIR}/ps5_clock_probe.c"
     "${PS2X_PS5_DIR}/ps5_alloc_probe.c"
     "${PS2X_PS5_DIR}/ps5_fast_clock.c"
+    "${PS2X_PS5_DIR}/ps5_small_alloc.c"
     "${PS2X_PS5_DIR}/ps5_log.c"
     "${PS2X_PS5_DIR}/ps5_path_shims.c"
     "${PS2X_PS5_DIR}/ps5_thread_exit.c"
@@ -50,6 +51,7 @@ add_custom_target(ps2x_ps5_title
     COMMAND "${CMAKE_COMMAND}" -E env
         "PS5_EXTRA_SDK_LIBS=libScePad.so libSceUserService.so libSceSystemService.so libSceAudioOut.so libSceVideoOut.so"
         "PS5_EXTRA_WRAPS=${PS2X_PS5_EXTRA_WRAPS}"
+        "PS5_HEAP_FRONT_END=1"
         "PS5_APP_ASSETS=${CMAKE_CURRENT_SOURCE_DIR}/assets"
         "PS5_APP_FILES=${CMAKE_SOURCE_DIR}/games/bt3/fps60_sites.txt ${CMAKE_SOURCE_DIR}/LICENSE"
         "PS5_CMAKE=${CMAKE_COMMAND}"

@@ -5,7 +5,8 @@
 #   <app dir>/dist/<TITLE_ID>/{eboot.bin, sce_sys/param.json, sce_module/libc.prx, ...}
 #
 # Usage: native-app-stage.sh <app-dir> <title-id> <program.o> <param.json> [icon0.png]
-# Env:   PS5_EXTRA_SDK_LIBS  extra SDK stub libraries to link, e.g. "libScePad.so libSceAudioOut.so"
+# Env:   PS5_HEAP_FRONT_END  1 when the title defines the malloc wraps itself (app_heap.c becomes its back end)
+#        PS5_EXTRA_SDK_LIBS  extra SDK stub libraries to link, e.g. "libScePad.so libSceAudioOut.so"
 #        PS5_APP_ASSETS      directory copied as <dist>/assets (optional)
 #        PS5_APP_FILES       files copied into the title folder's root (optional)
 #        PS5_CMAKE           cmake used to zip the title folder again (default: cmake on PATH)
@@ -65,6 +66,12 @@ rm -rf "$APP/src" "$APP/include" "$APP/vendor"
 mkdir -p "$APP/src" "$APP/include" "$APP/vendor"
 cp "$OPENGL_SRC/native-app/runtime_shims.c" "$APP/src/runtime_shims.c"
 cp "$OPENGL_SRC/native-app/app_heap.c" "$APP/src/app_heap.c"
+# PS5_HEAP_FRONT_END=1: the title puts its own allocator in front of app_heap.c and owns the
+# malloc wraps; app_heap.c's entry points are renamed ps5_app_heap_* and serve as its back end.
+if [[ "${PS5_HEAP_FRONT_END:-0}" == "1" ]]; then
+    sed -i 's/\b__wrap_\(malloc\|calloc\|realloc\|free\|malloc_usable_size\)\b/ps5_app_heap_\1/g' "$APP/src/app_heap.c"
+    grep -q 'ps5_app_heap_malloc_usable_size' "$APP/src/app_heap.c"
+fi
 # The locale, catalog and thread-destructor functions libc++ needs that the title's libc lacks
 # (the same shims ps5-opengl's own C++ CTS runner links); relative fopen paths resolve to /app0.
 cp "$OPENGL_SRC/native-app/cts_runtime_shims.c" "$APP/src/cts_runtime_shims.c"
