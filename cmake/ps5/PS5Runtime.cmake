@@ -15,6 +15,7 @@ set(PS2X_PS5_RUNNER_SOURCES
     "${PS2X_PS5_DIR}/ps5_boot_trace.c"
     "${PS2X_PS5_DIR}/ps5_heap_size.c"
     "${PS2X_PS5_DIR}/ps5_clock_probe.c"
+    "${PS2X_PS5_DIR}/ps5_alloc_probe.c"
     "${PS2X_PS5_DIR}/ps5_fast_clock.c"
     "${PS2X_PS5_DIR}/ps5_log.c"
     "${PS2X_PS5_DIR}/ps5_path_shims.c"
