@@ -357,7 +357,16 @@ namespace { std::atomic<int> g_uiDofBlur{-1}, g_uiDofZFar{-1}; }
 bool GsGpuRenderer::dofBlurEnabled()
 {
     int v = g_uiDofBlur.load(std::memory_order_relaxed);
-    if (v < 0) { const char *e = std::getenv("PS2X_DOFMASK"); v = (e && std::atoi(e) == 2) ? 1 : 0; g_uiDofBlur.store(v, std::memory_order_relaxed); }
+    if (v < 0)
+    {
+        const char *e = std::getenv("PS2X_DOFMASK");
+        const char *defaulted = std::getenv("PS2X_DEFAULTED");
+        const bool userSet = e && !(defaulted && std::strstr(defaulted, ",PS2X_DOFMASK,"));
+        // No user env and no settings.toml yet (a fresh install): the settings default (blur off), as with
+        // renderScale(); main.cpp's PS2X_DOFMASK=2 default only selects the mask path.
+        v = userSet ? (std::atoi(e) == 2 ? 1 : 0) : (ps2x_settings::Settings{}.dofBlur ? 1 : 0);
+        g_uiDofBlur.store(v, std::memory_order_relaxed);
+    }
     return v != 0;
 }
 void GsGpuRenderer::setDofBlur(bool v)     { g_uiDofBlur.store(v ? 1 : 0); }
