@@ -208,8 +208,10 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 ### Fase 4: desempenho e imagem
 
 - [x] Driver em modo de produção; fusão do cel shading; faixa do HUD.
-- [ ] 60 fps na luta: lógica do jogo abaixo de 16 ms e menos flushes de geometria.
-- [ ] Cenário borrado no PS5.
+- [ ] 60 fps na luta: tirar VU1, GIF e a gravação dos comandos do GS da thread do jogo (ver abaixo).
+- [x] Cenário borrado no PS5: era o desfoque de profundidade ligado por padrão sem `settings.toml`.
+- [x] Alocador de blocos pequenos na frente do `app_heap.c` do ps5-opengl.
+- [ ] Travada intermitente no boot: a fila de leituras do disco para (`0x26B900` consultando o estado).
 - [ ] Pacote de texturas ampliadas.
 - [ ] Tirar as linhas de diagnóstico do `ps2x_env.txt` do console.
 
@@ -219,6 +221,29 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 - [ ] Arte e instruções de instalação.
 - [ ] Sem CI: o build precisa da ISO, então fica local.
 
+### Onde a luta gasta no PS5 (2026-12-04)
+
+Medido com `PS2X_GUESTPROF=1` na mesma luta, em ms por quadro:
+
+| Fase | PS5 (~36 fps) | Linux, i7-12700H (60 fps) |
+|---|---|---|
+| GIF | 5,7 | 2,1 |
+| VU1 | 4,9 | 2,1 |
+| Gravação dos comandos (pre + tex + build) | 10,4 | 5,1 |
+| Envio e transferências | 2,4 | 1,4 |
+| Espera | 1,6 | 0 |
+
+Todas as fases custam ~2,4 vezes mais no PS5: é a diferença de CPU por thread (Zen 2 a 3,5 GHz
+contra Golden Cove a 4,6 GHz), não um ponto quente isolado. As opções de compilação são as mesmas
+nos dois. Só a emulação do GS soma ~23 ms por quadro na thread do jogo, acima dos 16,7 ms de 60 fps,
+antes do código do jogo. Cortar custo por comando não fecha a conta; é preciso paralelizar.
+
+Plano: uma thread de GS que recebe os pacotes de VU1/GIF numa fila e faz a gravação dos comandos,
+como o MTVU/MTGS do PCSX2, deixando na thread do jogo só o código do EE. O PS5 tem 7 núcleos livres.
+Pontos de sincronia: leituras de VRAM pelo jogo (transferências GS→EE), registradores privilegiados
+do GS (CSR, SIGNAL/FINISH) e o fim do quadro. A validação é no Linux (determinismo e imagem idêntica
+com a thread ligada e desligada) antes de ir ao console.
+
 ## Estimativa refeita
 
 Estimativas minhas, a partir do que rodou no console em 2026-12-03.
@@ -227,7 +252,7 @@ Estimativas minhas, a partir do que rodou no console em 2026-12-03.
 |---|---|---|---|
 | 2: boot | 3 dias a 2 semanas | fechada | Levou dois dias de testes no console |
 | 3: jogo de pé | 2 a 3 semanas | 1 semana | Input e áudio funcionam; restam overlay, saves e FMV |
-| 4: desempenho e imagem | 2 a 6 semanas | 2 a 4 semanas | O replay do GS segura 30 fps; 60 pede cortar mais da metade do custo por quadro |
+| 4: desempenho e imagem | 2 a 6 semanas | 2 a 3 semanas | Luta a ~36–45 fps; 60 depende da thread de GS (1 a 2 semanas) |
 | 5: release | 1 semana | 1 semana | Sem mudança |
 
 O renderer Vulkan deixou de ser a saída prevista: o gargalo medido é chamada ao driver e trabalho de
