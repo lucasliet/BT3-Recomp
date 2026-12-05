@@ -65,7 +65,9 @@ Para testar no PC o que o console usa:
   Com `SDL_VIDEODRIVER=offscreen` ela roda sem abrir janela.
 
 Não vieram do BattleShip os shims que dependem do código do Remix (HTTP/updater, extração de assets
-pelo Torch, botão de menu, notificações). Não há job de CI: o build precisa da ISO, então fica local.
+pelo Torch, botão de menu, notificações). O title não tem job de CI: o build precisa da ISO, então fica local.
+O workflow de release (`.github/workflows/release.yml`) só compila o `ps2_runtime` para o PS5, com o
+toolchain em cache como no BattleShip-Remix, para que uma tag que quebra o build do console não vire release.
 
 ## Conteúdo do jogo
 

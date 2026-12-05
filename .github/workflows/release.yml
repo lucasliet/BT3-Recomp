@@ -1,0 +1,140 @@
+name: Release
+
+# Triggered by a tag v* (for example v0.1.0), or by hand to test the builds (no Release is created then).
+# The release lands as a draft whose body is .github/release-notes.md plus the generated changelog; write the
+# Highlights section, then publish it.
+#
+# No game binary is produced here, unlike BattleShip-remix. That project is a decompilation: its C sources are
+# open and the ROM only supplies assets at run time. Here the game code itself is recompiled from the user's
+# disc (SLUS_216.78 and DBZP.BIN) at build time, so ps2EntryRunner and the PS5 title cannot be built without
+# the ISO, and a binary built from it would redistribute the game's code. Each platform job compiles what does
+# not come from the disc (recompiler, analyzer, runtime) to keep a tag that does not build from being released,
+# and the release points players to building with their own disc.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-content:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse game content in the tagged tree
+        run: scripts/check-no-game-content.sh
+
+  build-linux:
+    # jammy (glibc 2.35), the same base as scripts/build-linux-portable.sh.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build pkg-config git file \
+            libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
+            libgl1-mesa-dev libglu1-mesa-dev libarchive-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
+      - name: Configure
+        # clang-14 on jammy lacks std::source_location, which the bundled toml11 needs (see build-linux-portable.sh).
+        env:
+          CC: gcc
+          CXX: g++
+        run: cmake -S . -B build -GNinja -DCMAKE_BUILD_TYPE=Release
+      - name: Build the disc-independent targets
+        run: cmake --build build --target ps2_recomp ps2_analyzer ps2_runtime -j "$(nproc)"
+
+  build-windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Put the Visual Studio clang-cl first on PATH
+        # games/bt3/setup.py builds with the VS LLVM toolset, which vcvars64 does not add to PATH.
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $llvm = Join-Path $vs 'VC\Tools\Llvm\x64\bin'
+          if (-not (Test-Path (Join-Path $llvm 'clang-cl.exe'))) {
+            Write-Output "::error::clang-cl.exe not found under $llvm (VC.Llvm.Clang component missing)"
+            exit 1
+          }
+          $llvm | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Install Ninja
+        shell: pwsh
+        run: choco install ninja -y
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+      - name: Build the disc-independent targets
+        shell: pwsh
+        run: cmake --build build --target ps2_recomp ps2_analyzer ps2_runtime -j $env:NUMBER_OF_PROCESSORS
+
+  build-macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps
+        run: brew install cmake ninja pkg-config ffmpeg
+      - name: Configure
+        run: cmake -S . -B build -GNinja -DCMAKE_BUILD_TYPE=Release
+      - name: Build the disc-independent targets
+        run: cmake --build build --target ps2_recomp ps2_analyzer ps2_runtime -j "$(sysctl -n hw.ncpu)"
+
+  build-ps5:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Restore the PS5 toolchain
+        id: ps5-toolchain
+        uses: actions/cache@v4
+        with:
+          path: .toolchain/ps5
+          key: ps5-toolchain-${{ hashFiles('scripts/ps5/packages.lock', 'scripts/ps5/setup-toolchain.sh', 'scripts/ps5/build-gl-sdk.sh') }}
+      - name: Set up the PS5 toolchain
+        if: steps.ps5-toolchain.outputs.cache-hit != 'true'
+        run: |
+          scripts/ps5/setup-toolchain.sh
+          scripts/ps5/build-gl-sdk.sh
+      - name: Refresh the cached PS5 toolchain
+        if: steps.ps5-toolchain.outputs.cache-hit == 'true'
+        run: scripts/ps5/setup-toolchain.sh --offline
+      - name: Configure
+        run: scripts/ps5/configure.sh
+      - name: Build the PS5 runtime
+        # ps2x_ps5_title links ps2EntryRunner, which needs the code generated from the disc.
+        run: |
+          source .toolchain/ps5/env.sh
+          cmake --build build-ps5 --target ps2_runtime -j "$(nproc)"
+
+  release:
+    name: Publish draft release
+    needs: [check-content, build-linux, build-windows, build-macos, build-ps5]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/release-notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: .github/release-notes.md
+          generate_release_notes: true
+          draft: true
