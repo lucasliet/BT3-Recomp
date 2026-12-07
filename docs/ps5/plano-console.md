@@ -103,6 +103,13 @@ O title boota, passa dos menus e entra em luta com DualSense e áudio. O que os 
   ~5 mil flushes/s.
 - **Medir:** `PS2X_RAGSTAT=1`, `PS2X_LOOPSPLIT=1` (custo do laço por classe de comando) e
   `PS2X_FLUSHCENSUS=1` (linha de origem de cada flush) no `ps2x_env.txt` da pasta do title.
+- **Perfil por thread** (`4975eac`): `PS2X_SAMP=1` e `PS2X_SAMP_FILE=/app0/logs/samp.txt` no
+  `ps2x_env.txt`. O amostrador grava, a cada 2500 amostras, os contadores de programa da thread de
+  renderização (`samp.txt.1`) e das threads que rodam o jogo, como endereços relativos à base da imagem.
+  `scripts/ps5/samp-report.py <arquivo> build-ps5/llvm-pie.deployed.elf .toolchain/ps5/llvm/bin/llvm-addr2line`
+  resolve os nomes; a linha `[ragstat-cpu]` diz quanto do tempo da thread de renderização é CPU.
+- **Luta no Linux sem janela:** `scripts/ps5/linux-fight.sh <runner> <pasta> 135 PS2X_RAGSTAT=1`, com
+  `PS2X_DEFAULT_BOOT_ELF` e `PS2X_CD_IMAGE` apontando para os arquivos do disco de quem compilou.
 - **`readlink` não existe para um title** (ponteiro nulo): o modo 60 fps derrubava o boot ao procurar
   `fps60_sites.txt`. Há um `__wrap_readlink` em `ps5_path_shims.c`.
 - **`PS2X_GS_RECORD` no console deixa a tela preta** (`GAME=0`, sem crash). Causa não investigada;

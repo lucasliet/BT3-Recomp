@@ -7818,8 +7818,9 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
     struct RagStat {
         static bool on() { static const bool s = [](){ const char *v = std::getenv("PS2X_RAGSTAT"); return v && v[0] && v[0] != '0'; }(); return s; }
         std::chrono::steady_clock::time_point t0, t1{}, t2{}, tp{}; size_t n = 0; bool active;
+        timespec cpu0{};   // thread CPU time of the call: below the wall time when the thread waits (for the GPU)
         enum { kPh = 12 }; double ph[kPh] = {};
-        RagStat() : active(on()) { if (active) { t0 = std::chrono::steady_clock::now(); tp = t0; } }
+        RagStat() : active(on()) { if (active) { t0 = std::chrono::steady_clock::now(); tp = t0; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu0); } }
         void phase(int k) { if (active && k >= 0 && k < kPh) { const auto t = std::chrono::steady_clock::now(); ph[k] += std::chrono::duration<double, std::milli>(t - tp).count(); tp = t; } }
         void markLoop(size_t cnt) { if (active) { phase(kPh - 1); t1 = std::chrono::steady_clock::now(); n = cnt; } }
         void markEnd() { if (active) { t2 = std::chrono::steady_clock::now(); tp = t2; } }
@@ -7834,6 +7835,10 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
             static auto last = std::chrono::steady_clock::now();
             const auto te = std::chrono::steady_clock::now();
             auto ms = [](auto a, auto b){ return std::chrono::duration<double, std::milli>(b - a).count(); };
+            static double cpus = 0.0, walls = 0.0;   // [ragstat-cpu]
+            { timespec cpu1{}; if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu1) == 0)
+                cpus += std::chrono::duration<double, std::milli>(std::chrono::nanoseconds((cpu1.tv_sec - cpu0.tv_sec) * 1000000000ll + cpu1.tv_nsec - cpu0.tv_nsec)).count(); }
+            if (t1.time_since_epoch().count()) walls += ms(t0, te);
             ++calls; cmds += n;
             if (t1.time_since_epoch().count()) { pro += ms(t0, t1); if (t2.time_since_epoch().count()) { loop += ms(t1, t2); epi += ms(t2, te); } else loop += ms(t1, te); }
             else { pro += ms(t0, te); ++early; }
@@ -7845,6 +7850,8 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
                              phs[0], phs[1], phs[2], phs[3], phs[4], phs[5], phs[6], phs[7], phs[8], phs[9], phs[10], phs[11]);
                 std::fprintf(stderr, "[ragstat-epi] ms/s: tail+endmode=%.1f texdiag+latch=%.1f dbpresent=%.1f outsel=%.1f diag=%.1f writeback=%.1f rest=%.1f\n",
                              eps[0], eps[1], eps[2], eps[3], eps[4], eps[5], eps[6]);
+                std::fprintf(stderr, "[ragstat-cpu] wall %.1f ms/s, thread cpu %.1f ms/s (%.0f%%)\n", walls, cpus, walls > 0.0 ? 100.0 * cpus / walls : 0.0);
+                cpus = 0.0; walls = 0.0;
                 pro = loop = epi = 0; calls = cmds = early = 0; for (int k = 0; k < kPh; ++k) phs[k] = 0; for (int k = 0; k < kEp; ++k) eps[k] = 0;
             }
         }

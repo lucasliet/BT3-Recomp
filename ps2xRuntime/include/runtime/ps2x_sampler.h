@@ -1,9 +1,10 @@
 // [samp] PS2X_SAMP=1: sampling profiler without any external tool (the PS5 has none, and neither has this
-// host's default install). A process CPU-time timer raises SIGPROF four times per 10 ms of CPU used by every
-// thread together; the signal is blocked everywhere except on threads that called attach(), so each table
-// holds the program counters its thread was executing, or was woken at. PS2X_SAMP_FILE names the output; one
-// file per table ("<file>.<tag>") is rewritten every 2500 samples with "<count> <address>" lines sorted by
-// count, the address relative to the image base (resolve it with addr2line on the unstripped binary).
+// host's default install). A process CPU-time timer raises SIGPROF once per millisecond of CPU used by every
+// thread together; the signal reaches the threads that called attach() only, so each table holds the program
+// counters its thread was executing, or was woken at. PS2X_SAMP_FILE names the output; one file per table
+// ("<file>.<tag>") is rewritten every 2500 samples with "<count> <address>" lines sorted by count, the address
+// relative to the image base (resolve it with addr2line on the unstripped binary). Touching "<file>.reset"
+// empties the tables and "<file>.dump" makes the next report ignore the sample threshold.
 #pragma once
 #include <algorithm>
 #include <atomic>
@@ -59,7 +60,16 @@ inline void record(int, siginfo_t *, void *context)
     if (!g_armed) return;
     g_signals.fetch_add(1, std::memory_order_relaxed);
     const uint8_t tag = t_tag;
-    if (!tag) return;
+    if (!tag)
+    {
+        // A thread that is not a target never becomes one by inheritance (attach unblocks the signal again),
+        // so it is taken out for good: the kernel then delivers every expiry to a target.
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGPROF);
+        pthread_sigmask(SIG_BLOCK, &set, nullptr);
+        return;
+    }
     Table &table = g_tables[tag - 1];
     table.total.fetch_add(1, std::memory_order_relaxed);
 #if defined(__x86_64__)
@@ -107,8 +117,8 @@ inline void init()
     sigaddset(&set, SIGPROF);
     pthread_sigmask(SIG_BLOCK, &set, nullptr);
     struct itimerval timer;
-    timer.it_interval.tv_sec = 0; timer.it_interval.tv_usec = 4000;
-    timer.it_value.tv_sec = 0; timer.it_value.tv_usec = 4000;
+    timer.it_interval.tv_sec = 0; timer.it_interval.tv_usec = 1000;
+    timer.it_value.tv_sec = 0; timer.it_value.tv_usec = 1000;
     setitimer(ITIMER_PROF, &timer, nullptr);
     g_armed = 1;
 }
@@ -148,18 +158,60 @@ inline uintptr_t imageBase()
 }
 
 /**
- * Rewrites the output of every table that gathered kDumpEvery samples since its last write.
+ * Empties every table when the "<file>.reset" marker exists, and removes the marker: a run that starts
+ * measuring late (the fight begins over a minute after launch) drops everything sampled before.
+ * @return nonzero when the tables were emptied
+ */
+inline bool resetIfRequested()
+{
+    char marker[272];
+    std::snprintf(marker, sizeof marker, "%s.reset", g_path);
+    if (access(marker, F_OK) != 0) return false;
+    g_armed = 0;
+    for (Table &table : g_tables)
+    {
+        for (Slot &slot : table.slots)
+        {
+            slot.pc.store(0, std::memory_order_relaxed);
+            slot.count.store(0, std::memory_order_relaxed);
+        }
+        table.total.store(0); table.dumped.store(0); table.lost.store(0);
+    }
+    g_armed = 1;
+    std::remove(marker);
+    return true;
+}
+
+/**
+ * Tells whether the "<file>.dump" marker exists, and removes it: the next report is written whatever the
+ * sample count, for a run that is about to end.
+ * @return nonzero when the marker existed
+ */
+inline bool dumpRequested()
+{
+    char marker[272];
+    std::snprintf(marker, sizeof marker, "%s.dump", g_path);
+    if (access(marker, F_OK) != 0) return false;
+    std::remove(marker);
+    return true;
+}
+
+/**
+ * Rewrites the output of every table that gathered kDumpEvery samples since its last write, or every table
+ * when the dump marker existed.
  * @return nonzero when at least one file was written
  */
 inline bool dump()
 {
+    if (resetIfRequested()) return false;
+    const bool forced = dumpRequested();
     const uintptr_t base = imageBase();
     bool wrote = false;
     for (int t = 0; t < kTables; ++t)
     {
         Table &table = g_tables[t];
         const uint64_t total = table.total.load(std::memory_order_relaxed);
-        if (total < table.dumped.load(std::memory_order_relaxed) + kDumpEvery) continue;
+        if (!forced && total < table.dumped.load(std::memory_order_relaxed) + kDumpEvery) continue;
         std::vector<std::pair<uint32_t, uintptr_t>> rows;
         for (const Slot &slot : table.slots)
         {
