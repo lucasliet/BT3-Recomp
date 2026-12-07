@@ -1043,6 +1043,8 @@ typedef struct rlglData {
         int vertexCounter;                  // Current active render batch vertex counter (generic, used for all batches)
         float texcoordx, texcoordy;         // Current active texture coordinate (added on glVertex*())
         float normalx, normaly, normalz;    // Current active normal (added on glVertex*())
+        float normalSrcX, normalSrcY, normalSrcZ;   // [ps2x] input of the current normal when it was normalized
+        unsigned char normalCacheValid;             // [ps2x] the line above goes with normalx, normaly, normalz
         unsigned char colorr, colorg, colorb, colora;   // Current active color (added on glVertex*())
 
         int currentMatrixMode;              // Current matrix mode
@@ -1579,12 +1581,18 @@ void rlNormalRaw3f(float x, float y, float z)
     RLGL.State.normalx = x;
     RLGL.State.normaly = y;
     RLGL.State.normalz = z;
+    RLGL.State.normalCacheValid = 0;
 }
 
 // Define one vertex (normal)
 // NOTE: Normals limited to TRIANGLES only?
 void rlNormal3f(float x, float y, float z)
 {
+    /* [ps2x] The replay stores a packed key in this attribute (the GS q) and repeats one input for a whole
+       mesh, and the same input gives the same result: skip the square root and the division. Only while no
+       transform is active, because the matrix may change between two calls with the same input. */
+    if (RLGL.State.normalCacheValid && !RLGL.State.transformRequired && x == RLGL.State.normalSrcX
+        && y == RLGL.State.normalSrcY && z == RLGL.State.normalSrcZ) return;
     float normalx = x;
     float normaly = y;
     float normalz = z;
@@ -1605,6 +1613,10 @@ void rlNormal3f(float x, float y, float z)
     RLGL.State.normalx = normalx;
     RLGL.State.normaly = normaly;
     RLGL.State.normalz = normalz;
+    RLGL.State.normalSrcX = x;
+    RLGL.State.normalSrcY = y;
+    RLGL.State.normalSrcZ = z;
+    RLGL.State.normalCacheValid = 1;
 }
 
 // Define one vertex (color)
