@@ -160,16 +160,26 @@ inline uintptr_t imageBase()
 #endif
 }
 
+/** @return nonzero when the marker "<file><suffix>" exists; the marker is removed either way when it does */
+inline bool takeMarker(const char *suffix)
+{
+    char marker[288];
+    std::snprintf(marker, sizeof marker, "%s%s", g_path, suffix);
+    FILE *file = std::fopen(marker, "r");
+    if (!file) return false;
+    std::fclose(file);
+    std::remove(marker);
+    return true;
+}
+
 /**
- * Empties every table when the "<file>.reset" marker exists, and removes the marker: a run that starts
- * measuring late (the fight begins over a minute after launch) drops everything sampled before.
+ * Empties every table when the "<file>.reset" marker exists: a run that starts measuring late (the fight
+ * begins over a minute after launch) drops everything sampled before.
  * @return nonzero when the tables were emptied
  */
 inline bool resetIfRequested()
 {
-    char marker[272];
-    std::snprintf(marker, sizeof marker, "%s.reset", g_path);
-    if (access(marker, F_OK) != 0) return false;
+    if (!takeMarker(".reset")) return false;
     g_armed = 0;
     for (Table &table : g_tables)
     {
@@ -181,21 +191,6 @@ inline bool resetIfRequested()
         table.total.store(0); table.dumped.store(0); table.lost.store(0);
     }
     g_armed = 1;
-    std::remove(marker);
-    return true;
-}
-
-/**
- * Tells whether the "<file>.dump" marker exists, and removes it: the next report is written whatever the
- * sample count, for a run that is about to end.
- * @return nonzero when the marker existed
- */
-inline bool dumpRequested()
-{
-    char marker[272];
-    std::snprintf(marker, sizeof marker, "%s.dump", g_path);
-    if (access(marker, F_OK) != 0) return false;
-    std::remove(marker);
     return true;
 }
 
@@ -207,7 +202,7 @@ inline bool dumpRequested()
 inline bool dump()
 {
     if (resetIfRequested()) return false;
-    const bool forced = dumpRequested();
+    const bool forced = takeMarker(".dump");   // a run that is about to end asks for the report whatever the count
     const uintptr_t base = imageBase();
     bool wrote = false;
     for (int t = 0; t < kTables; ++t)
