@@ -859,6 +859,7 @@ namespace
     unsigned long g_hashMemoHit = 0, g_hashMemoCompute = 0, g_hashMemoChecked = 0, g_hashMemoMiss = 0;   // [hashmemo]
     std::unordered_set<unsigned> g_deletedIds; unsigned long g_idReuse = 0;   // [supdiag] GL ids we deleted; reuse counter
     std::unordered_map<uint64_t, std::vector<bt3Texture2D>> g_texPool; // (w<<32|h) -> free GL textures
+    std::atomic<unsigned long> g_upN{0}, g_upBytes{0}, g_upSmall{0}, g_upMid{0}, g_upBig{0}, g_upFresh{0};   // [upstat] texture uploads per window
     // [texreplace] The pool is keyed by SIZE ALONE, and every reuse path writes it with
     // bt3UpdateTexture (glTexSubImage2D) from a w*h*4 RGBA8 buffer. A compressed DDS replacement
     // therefore must never enter it: retire a 1024x1024 DXT5 texture into the pool and the next
@@ -867,11 +868,11 @@ namespace
     // and the draw keeps the previous replacement's pixels, which is the wrong-texture-on-some-
     // faces artifact (stage rocks: the faces that got a recycled object, not the ones that did not).
     bool poolableTex(const bt3Texture2D &t) { return t.format == BT3_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8; }
-    // [texrename] A texture rewritten in place (glTexSubImage2D) while an in-flight draw still samples it makes
-    // the PS5 driver retire that draw first -- the CPU waits for the GPU on every such upload, ~130 per fight
-    // frame, which made uploads ~40x slower than on Mesa desktop (which copies instead). With renaming, an
-    // update goes into another texture object and the old one is retired here; it returns to g_texPool only
-    // after kTexRetireCalls replay calls, when no queued draw can reference it any more.
+    // [texrename] With PS2X_TEXRENAME=1 a texture update goes into another texture object and the old one is
+    // retired here, on the guess that the PS5 driver waits for in-flight draws that still sample a texture
+    // rewritten in place. Measured on the console (2026-12-07): the upload time did not drop with it on, so it
+    // is opt in; why a few dozen uploads per second take 12 to 20% of a PS5 fight frame is still open. A
+    // retired object returns to g_texPool only after kTexRetireCalls replay calls.
     struct RetiredTex { bt3Texture2D tex; uint64_t call; };
     std::deque<RetiredTex> g_texRetired;
     uint64_t g_texRenameCall = 0;
@@ -880,11 +881,7 @@ namespace
     {
         static const bool on = [](){
             const char *v = std::getenv("PS2X_TEXRENAME");
-#if defined(__PS5__)
-            return !(v && v[0] == '0');
-#else
-            return v && v[0] && v[0] != '0';
-#endif
+            return v && v[0] && v[0] != '0';   // opt in everywhere: it did not lower the upload time on the PS5 (2026-12-07)
         }();
         return on;
     }
@@ -5672,7 +5669,7 @@ bool GsGpuRenderer::sameBatchState(const DrawCmd &a, const DrawCmd &b)
     // head command's value is silently reused for a whole batch. The size is whatever the
     // reference toolchain produces, so only assert it there.
 #if defined(__linux__) && defined(__x86_64__) && defined(__GLIBCXX__)
-    static_assert(sizeof(DrawCmd) == 352,
+    static_assert(sizeof(DrawCmd) == 360,
                   "DrawCmd changed size: re-check sameBatchState() covers every new field, then update this size");
 #endif
     return a.texKey == b.texKey && a.isTriangle == b.isTriangle && a.isTransfer == b.isTransfer
@@ -5749,7 +5746,8 @@ bool GsGpuRenderer::appendBatchTri(const Vtx v[3], bool addDirty)
     // refuse the append so the caller records a full command and redoes the bookkeeping.
     if (m_openBatchDirtyGen != g_barDirtyGen.load(std::memory_order_relaxed))
     { (++g_closeWhy[2], closeOpenBatch()); return false; }
-    if (!h.triMore) h.triMore = takeVtxStore();
+    if (!h.triMore) { h.triMore = takeVtxStore(); h.hasFlatZ = h.tri[0].z == 0.0f && h.tri[1].z == 0.0f && h.tri[2].z == 0.0f; }
+    if (!h.hasFlatZ) h.hasFlatZ = v[0].z == 0.0f && v[1].z == 0.0f && v[2].z == 0.0f;   // [wsflatz]
     h.triMore->push_back(v[0]); h.triMore->push_back(v[1]); h.triMore->push_back(v[2]);
     ++h.triCount;
     ++m_batchSeq;
@@ -7851,6 +7849,10 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
                 std::fprintf(stderr, "[ragstat-epi] ms/s: tail+endmode=%.1f texdiag+latch=%.1f dbpresent=%.1f outsel=%.1f diag=%.1f writeback=%.1f rest=%.1f\n",
                              eps[0], eps[1], eps[2], eps[3], eps[4], eps[5], eps[6]);
                 std::fprintf(stderr, "[ragstat-cpu] wall %.1f ms/s, thread cpu %.1f ms/s (%.0f%%)\n", walls, cpus, walls > 0.0 ? 100.0 * cpus / walls : 0.0);
+                if (g_upN.load(std::memory_order_relaxed))
+                    std::fprintf(stderr, "[upstat] uploads=%lu bytes=%luKB (<=4KB %lu, <=64KB %lu, bigger %lu) fresh=%lu\n",
+                                 g_upN.exchange(0), g_upBytes.exchange(0) >> 10, g_upSmall.exchange(0), g_upMid.exchange(0), g_upBig.exchange(0),
+                                 g_upFresh.exchange(0));
                 cpus = 0.0; walls = 0.0;
                 pro = loop = epi = 0; calls = cmds = early = 0; for (int k = 0; k < kPh; ++k) phs[k] = 0; for (int k = 0; k < kEp; ++k) eps[k] = 0;
             }
@@ -8535,6 +8537,13 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
     // [uploadout] GL uploads outside m_mtx, then hand the bytes back.
     auto glUploadOne = [&](PendingUp &u)   // [deferdec] also used mid-loop for a just-decoded texture
     {
+        {   // [upstat] uploads up to 4 KB, 64 KB and above: the PS5 driver retiles every upload on the CPU
+            const size_t bytes = (size_t)u.w * (size_t)u.h * 4u;
+            g_upN.fetch_add(1, std::memory_order_relaxed); g_upBytes.fetch_add(bytes, std::memory_order_relaxed);
+            if (bytes <= 4096u) g_upSmall.fetch_add(1, std::memory_order_relaxed);
+            else if (bytes <= 65536u) g_upMid.fetch_add(1, std::memory_order_relaxed);
+            else g_upBig.fetch_add(1, std::memory_order_relaxed);
+        }
         // [texreplace] Per-GL-id properties a REPLACEMENT carries and an ordinary decoded
         // texture does not: its integer upscale (UV divisor) and its alpha range (uAlphaFix).
         // Both must be (re)stamped on EVERY upload path, not just fresh allocation -- a GL id
@@ -8578,6 +8587,7 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
                         bt3SetTextureFilter(t, TEXTURE_FILTER_POINT);
                         g_texFilterState.set(t.id, 0u);
                         bt3SetTextureWrap(t, TEXTURE_WRAP_CLAMP);
+                        g_upFresh.fetch_add(1, std::memory_order_relaxed);   // [upstat]
                     }
                     stampTexProps(t.id, u);
                     poolTexture(glIt->second);
@@ -8623,6 +8633,7 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
                 else
                 {
                     t = ps2x::gfx::GsTexCreateFromImage(img);
+                    g_upFresh.fetch_add(1, std::memory_order_relaxed);   // [upstat]
                 ps2xForgetTexId(t.id);   // [filtercache] a recycled GL id must not inherit the previous object's filter state
                 // [texreplace] Register the replacement's upscale so the UV math treats su/sv as
                 // LOGICAL texels: the draw path computes u = su / (tw / rsTexScale), so without
@@ -10584,13 +10595,10 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
             // check the geometry gate too. Only a triangle with all three z == 0 can be squeezed, so a run
             // with none of those is still safe to share one body. O(triCount) float compares, against
             // running the whole per-command body triCount times.
-            auto flatZ = [](const Vtx *v) { return v[0].z == 0.0f && v[1].z == 0.0f && v[2].z == 0.0f; };
-            bool couldSqueeze = flatZ(DC[ci].tri);
-            if (!couldSqueeze && DC[ci].triMore)
-            {
-                const std::vector<Vtx> &vs = *DC[ci].triMore;
-                for (uint32_t t = 1; t < nTri && !couldSqueeze; ++t) couldSqueeze = flatZ(&vs[(t - 1u) * 3u]);
-            }
+            // [wsflatz] The first triangle is tested here and the batched ones through hasFlatZ, which
+            // appendBatchTri records: the same answer as walking every triangle, without the walk.
+            bool couldSqueeze = (DC[ci].tri[0].z == 0.0f && DC[ci].tri[1].z == 0.0f && DC[ci].tri[2].z == 0.0f)
+                                || DC[ci].hasFlatZ;
             if (couldSqueeze) hoistAll = false;
         }
         if (hoistAll) { g_glHoistCmds.fetch_add(1, std::memory_order_relaxed); g_glHoistTris.fetch_add(nTri, std::memory_order_relaxed); }
@@ -18855,6 +18863,13 @@ if (done.size() < 14 && !done.count(c.texKey))
             // PS2X_TRIWHITE: diagnostic — draw triangles with WHITE vertex color, exposing the raw
             // texture sample (separates color-modulation bugs from UV/sampling bugs).
             static const bool s_triWhite = [](){ const char *v = std::getenv("PS2X_TRIWHITE"); return v && v[0] && v[0] != '0'; }();
+            // The switches below were statics declared inside the vertex loop: each one costs its
+            // initialization guard on every vertex, over a hundred thousand times per frame.
+            static const bool s_uvGrid = [](){ const char *v = std::getenv("PS2X_TRIUVGRID"); return v && v[0] && v[0] != '0'; }();
+            static const float s_rampU = [](){ const char *v = std::getenv("PS2X_RAMPU"); return v && v[0] ? (float)std::atof(v) : -1.0f; }();
+            static const int s_ssuv = [](){ const char *v = std::getenv("PS2X_SSUV"); return v && v[0] ? std::atoi(v) : -1; }();
+            static const bool s_fbouv2 = [](){ const char *v = std::getenv("PS2X_FBOUV"); return v && v[0] && v[0] != '0'; }();
+            const bool diagEmit = s_uvGrid || s_rampU >= 0.0f || s_ssuv >= 0;
             for (int k = 0; k < 4; ++k)
             {
                 const int i = quad[k];
@@ -18863,8 +18878,7 @@ if (done.size() < 14 && !done.count(c.texKey))
                 // PS2X_TRIUVGRID: force screen-derived UVs. If textures appear smeared across the
                 // scene, GL sampling works and the recorded UV values are the bug; if still flat,
                 // the batch texcoord path itself is broken.
-                static const bool s_uvGrid = [](){ const char *v = std::getenv("PS2X_TRIUVGRID"); return v && v[0] && v[0] != '0'; }();
-                if (s_uvGrid)
+                if (diagEmit && s_uvGrid)
                 {
                     EMIT_UV(TV[i].x / 512.0f, TV[i].y / 448.0f);
                     EMIT_N(0.0f);
@@ -18876,9 +18890,7 @@ if (done.size() < 14 && !done.count(c.texKey))
                 // samples a 2-level toon LUT with the step at u=0.5. Forcing 0.25 (light) vs 0.75
                 // (dark) says whether our sampler is really keyed on u at all -- if both render
                 // the same, the per-vertex u never reaches the texel fetch.
-                static const float s_rampU = [](){ const char *v = std::getenv("PS2X_RAMPU");
-                                                   return v && v[0] ? (float)std::atof(v) : -1.0f; }();
-                if (s_rampU >= 0.0f && c.srcTbp0 == 15680u)
+                if (diagEmit && s_rampU >= 0.0f && c.srcTbp0 == 15680u)
                 {
                     EMIT_UV(s_rampU, vflip ? 1.0f - TV[i].v : TV[i].v);
                     EMIT_N(0.0f);
@@ -18891,9 +18903,7 @@ if (done.size() < 14 && !done.count(c.texKey))
                 // samples the scene directly behind each fragment and the pass is invisible --
                 // which is what console shows. If this makes the class disappear, its recorded
                 // STQ texcoords are the bug, not the buffer content.
-                static const int s_ssuv = [](){ const char *v = std::getenv("PS2X_SSUV");
-                                                return v && v[0] ? std::atoi(v) : -1; }();
-                if (s_ssuv >= 0 && (int)c.srcTbp0 == (unsigned)s_ssuv)
+                if (diagEmit && s_ssuv >= 0 && (int)c.srcTbp0 == (unsigned)s_ssuv)
                 {
                     const float su = TV[i].x / 512.0f, sv = TV[i].y / 448.0f;
                     EMIT_UV(su, vflip ? 1.0f - sv : sv);
@@ -18913,7 +18923,6 @@ if (done.size() < 14 && !done.count(c.texKey))
                     // [perspq] q != 1: u/v hold RAW s,t (per-pixel s/q,t/q in the shader). The declared/actual
                     // rescale is linear, so it is valid before the divide; the vertical flip must happen AFTER it,
                     // which in homogeneous form is t' = q - t  ((q - t)/q = 1 - t/q). Also honour PS2X_FBOUV.
-                    static const bool s_fbouv2 = [](){ const char *v = std::getenv("PS2X_FBOUV"); return v && v[0] && v[0] != '0'; }();
                     if ((q != 1.0f || s_fbouv2 || g_curDecalCmd == &c) && fromFbo && c.srcTexW > 0 && c.srcTexH > 0 && tex.width > 0 && tex.height > 0
                         && (tex.width != c.srcTexW || tex.height != c.srcTexH))
                     { uu *= (float)c.srcTexW / (float)tex.width; vv *= (float)c.srcTexH / (float)tex.height; }

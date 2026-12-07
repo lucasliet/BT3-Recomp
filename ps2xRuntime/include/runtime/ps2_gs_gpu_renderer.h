@@ -141,6 +141,9 @@ public:
         // Only the classes batchEligible() admits are ever batched -- see it for what is excluded
         // and why (HUD splits, alias passes, decals, self-feedback reads, the outline darkener).
         uint32_t triCount = 1;
+        // [wsflatz] Some triangle of a batched command has its three z at 0.0f, the one geometry fact the
+        // replay's HUD squeeze gate needs: recorded with the batch, so the replay does not walk the vertices.
+        bool hasFlatZ = false;
         std::shared_ptr<std::vector<Vtx>> triMore;
         // GS depth (Z) test state, captured only when PS2X_GPU_DEPTH is on. When off,
         // depthTest stays false and replay behaves exactly as today (no depth test).
