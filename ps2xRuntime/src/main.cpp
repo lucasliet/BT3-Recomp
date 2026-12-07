@@ -10,7 +10,8 @@ extern "C" void ps2xWinHostInfo();             // ps2_win_timer.cpp: [host] cpu 
 #include "games_database.h"
 #if !defined(PLATFORM_VITA)
 #include "ps2_settings_overlay.h"
-#include "runtime/ps2x_settings.h"     // [netmenu] the Dragon Net Menu toggle ships in settings.toml
+#include "runtime/ps2x_settings.h"
+#include "runtime/ps2x_sampler.h"     // [netmenu] the Dragon Net Menu toggle ships in settings.toml
 #include "frontend/fe_app.h"          // [frontend] in-runtime front-end (replaces the Qt launcher)
 #endif
 
@@ -583,6 +584,7 @@ extern "C" const char *ps2xExeDirC()
 }
 int main(int argc, char *argv[])
 {
+    if (ps2x_sampler::enabled()) ps2x_sampler::init();   // [samp] before any other thread exists
     // [boot] process/main start: the runtime logs start -> first frame on its first present.
     extern std::chrono::steady_clock::time_point g_ps2xBootT0;
     g_ps2xBootT0 = std::chrono::steady_clock::now();

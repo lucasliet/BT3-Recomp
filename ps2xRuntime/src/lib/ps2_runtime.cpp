@@ -1,5 +1,6 @@
 #include "ps2_waitprof.h"   // [waitprof]
 #include "runtime/ps2_guestprof.h"
+#include "runtime/ps2x_sampler.h"
 #include "runtime/ps2_fiber.h"   // [fibers]
 #include <deque>
 #include "runtime/ps2_netplay.h"
@@ -5284,6 +5285,7 @@ thread_local uint32_t g_schedLastPc = 0, g_schedLastRa = 0;   // [schedwhy] per 
 extern std::atomic<uint32_t> g_bt3StateLive; // defined below; [eeround2] gate
 void PS2Runtime::dispatchLoop(uint8_t *rdram, R5900Context *ctx)
 {
+    if (ps2x_sampler::g_on.load(std::memory_order_relaxed)) ps2x_sampler::attach(2);   // [samp] a thread running guest code
     // [statesync] runtime-owned (a synced peer adopts them with the scheduler state)
     Ps2xSchedExtra &schedExtra = schedExtraFor(g_schedIsGuest ? g_schedTid : 1);
     uint32_t &lastPc = schedExtra.lastPc; lastPc = std::numeric_limits<uint32_t>::max();
@@ -9368,6 +9370,7 @@ void PS2Runtime::run()
                 {
                     std::ostringstream o;
                     if (ps2xLogLevel() >= 1)   // [loglevel] OFF means silent
+                    if (ps2x_sampler::g_on.load(std::memory_order_relaxed)) ps2x_sampler::dump();   // [samp] once per second
                     o << "[fps] GAME=" << (double)((gameFrames - s_lastGameFrames) / dt)
                       << " gframe=" << g_bt3FrameCount.load(std::memory_order_relaxed)   // [dumpkey] the game frame at this line: maps a replay's shots/dumps to the game's own counter
                       << " guest_ms=" << guestMs

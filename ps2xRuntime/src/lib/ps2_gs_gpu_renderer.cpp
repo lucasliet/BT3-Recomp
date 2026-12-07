@@ -1,4 +1,5 @@
 #include "runtime/ps2x_settings.h"
+#include "runtime/ps2x_sampler.h"
 #include "ps2_waitprof.h"   // [waitprof]
 #include <time.h>
 #include <tuple>
@@ -7794,6 +7795,7 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
             }
         }
     } ragStat;
+    if (ps2x_sampler::g_on.load(std::memory_order_relaxed)) ps2x_sampler::attach(1);   // [samp] the render thread
     ensureGl(fbWidth, fbHeight);
     struct GpuTimeScope { GpuTimeScope() { gpuTimeBegin(); } ~GpuTimeScope() { gpuTimeEnd(); } } _gpuTimeScope;   // [gputime]
     if (g_liveStageArmed)
