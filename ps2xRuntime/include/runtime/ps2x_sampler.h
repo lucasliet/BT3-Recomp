@@ -63,11 +63,14 @@ inline void record(int, siginfo_t *, void *context)
     if (!tag)
     {
         // A thread that is not a target never becomes one by inheritance (attach unblocks the signal again),
-        // so it is taken out for good: the kernel then delivers every expiry to a target.
+        // so it is taken out for good: the kernel then delivers every expiry to a target. Not on the PS5: its
+        // kernel already favours the render thread and this path has not run there.
+#if !defined(__PS5__)
         sigset_t set;
         sigemptyset(&set);
         sigaddset(&set, SIGPROF);
         pthread_sigmask(SIG_BLOCK, &set, nullptr);
+#endif
         return;
     }
     Table &table = g_tables[tag - 1];
