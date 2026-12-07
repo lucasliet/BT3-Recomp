@@ -208,7 +208,7 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 ### Fase 4: desempenho e imagem
 
 - [x] Driver em modo de produção; fusão do cel shading; faixa do HUD.
-- [ ] 60 fps na luta: lógica a 52–56 fps depois de tirar a espera da consulta de GPU; falta baratear o laço de renderização (ver abaixo).
+- [ ] 60 fps na luta: lógica a 52–56 fps depois de tirar a espera da consulta de GPU; falta tirar ~3 ms por quadro da thread de renderização (ver abaixo).
 - [x] Cenário borrado no PS5: era o desfoque de profundidade ligado por padrão sem `settings.toml`.
 - [x] Alocador de blocos pequenos na frente do `app_heap.c` do ps5-opengl.
 - [ ] Travada intermitente no boot: a fila de leituras do disco para (`0x26B900` consultando o estado).
@@ -233,14 +233,12 @@ caminho crítico: 20 ms por quadro de luta antes desta data, 16,5 ms depois.
 
 - A consulta `GL_TIME_ELAPSED` do PS5 não mede a GPU: esvazia o lote de desenhos e espera a GPU no início
   e no fim de cada chamada de renderização (~4 ms por quadro).
-- O perfil do PS5 (`PS2X_SAMP=1`, amostrador `4975eac`) mostra que **62% da thread de renderização está em
-  `std::hash` de inteiros da libc++**, que lá é murmur/cityhash, não a identidade como na libstdc++ do Linux.
-  Outros ~15% estão em `std::sort` de pares (chave, valor) por comando.
-- O envio de texturas não caiu com a troca de objetos (`e303297`): o custo é do próprio envio, não de uma
-  espera pela GPU.
-
-Para 60 fps faltam ~3 ms por quadro na thread de renderização: hash barato para as tabelas do laço e menos
-ordenações por comando. A thread do jogo fica em 10–12 ms por quadro.
+- A primeira amostragem do PS5 (`PS2X_SAMP=1`, `4975eac`) leu o contador de programa do lugar errado e não
+  vale: o console entrega os registradores seis palavras além do que o cabeçalho do SDK diz. Corrigido na
+  revisão seguinte; o perfil do console ainda é uma medida a fazer.
+Para 60 fps faltam ~3 ms por quadro na thread de renderização (16,5 ms por chamada). A thread do jogo fica
+em 10–12 ms por quadro. O perfil do Linux, sem capturas de tela, mostra essa thread assim: metade no próprio
+laço de comandos, um quinto na emissão de vértices, um décimo no envio de cada lote e o resto em tabelas.
 
 ## Estimativa refeita
 
@@ -250,7 +248,7 @@ Estimativas minhas, a partir do que rodou no console em 2026-12-07.
 |---|---|---|---|
 | 2: boot | 3 dias a 2 semanas | fechada | Levou dois dias de testes no console |
 | 3: jogo de pé | 2 a 3 semanas | 1 semana | Input e áudio funcionam; restam overlay, saves e FMV |
-| 4: desempenho e imagem | 2 a 6 semanas | 2 a 5 dias | Luta a 52–56 fps; 60 depende de trocar o hash e as ordenações do laço de renderização |
+| 4: desempenho e imagem | 2 a 6 semanas | 2 a 5 dias | Luta a 52–56 fps; 60 depende de cortar ~3 ms por quadro na thread de renderização |
 | 5: release | 1 semana | 1 semana | Sem mudança |
 
 O renderer Vulkan deixou de ser a saída prevista: o gargalo medido é chamada ao driver e trabalho de

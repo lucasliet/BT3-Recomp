@@ -64,7 +64,9 @@ inline void record(int, siginfo_t *, void *context)
     table.total.fetch_add(1, std::memory_order_relaxed);
 #if defined(__x86_64__)
 #if defined(__PS5__)
-    const uintptr_t pc = (uintptr_t)((const ucontext_t *)context)->uc_mcontext.mc_rip;
+    // The console's register block sits six words further into the context than the SDK's ucontext_t says
+    // (ps5_log.c's crash handler measured it): word 28 is the interrupted program counter.
+    const uintptr_t pc = ((const unsigned long *)context)[28];
 #else
     const uintptr_t pc = (uintptr_t)((const ucontext_t *)context)->uc_mcontext.gregs[REG_RIP];
 #endif
