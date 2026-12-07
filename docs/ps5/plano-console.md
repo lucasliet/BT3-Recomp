@@ -208,7 +208,7 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 ### Fase 4: desempenho e imagem
 
 - [x] Driver em modo de produção; fusão do cel shading; faixa do HUD.
-- [ ] 60 fps na luta: tirar VU1, GIF e a gravação dos comandos do GS da thread do jogo (ver abaixo).
+- [ ] 60 fps na luta: lógica a 52–56 fps depois de tirar a espera da consulta de GPU; falta baratear o laço de renderização (ver abaixo).
 - [x] Cenário borrado no PS5: era o desfoque de profundidade ligado por padrão sem `settings.toml`.
 - [x] Alocador de blocos pequenos na frente do `app_heap.c` do ps5-opengl.
 - [ ] Travada intermitente no boot: a fila de leituras do disco para (`0x26B900` consultando o estado).
@@ -221,38 +221,36 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 - [ ] Arte e instruções de instalação.
 - [ ] Sem CI: o build precisa da ISO, então fica local.
 
-### Onde a luta gasta no PS5 (2026-12-04)
+### Onde a luta gasta no PS5 (medido em 2026-12-07)
 
-Medido com `PS2X_GUESTPROF=1` na mesma luta, em ms por quadro:
+A emulação já roda em quatro threads: a do jogo (EE), uma para VIF1 e VU1, uma para os pacotes do GIF
+e a gravação dos comandos, e a de renderização, que repete os comandos gravados. A de renderização é o
+caminho crítico: 20 ms por quadro de luta antes desta data, 16,5 ms depois.
 
-| Fase | PS5 (~36 fps) | Linux, i7-12700H (60 fps) |
+| Correção | Antes | Depois |
 |---|---|---|
-| GIF | 5,7 | 2,1 |
-| VU1 | 4,9 | 2,1 |
-| Gravação dos comandos (pre + tex + build) | 10,4 | 5,1 |
-| Envio e transferências | 2,4 | 1,4 |
-| Espera | 1,6 | 0 |
+| Consulta de tempo de GPU desligada (`39c1077`) | 33–44 fps | 52–56 fps |
 
-Todas as fases custam ~2,4 vezes mais no PS5: é a diferença de CPU por thread (Zen 2 a 3,5 GHz
-contra Golden Cove a 4,6 GHz), não um ponto quente isolado. As opções de compilação são as mesmas
-nos dois. Só a emulação do GS soma ~23 ms por quadro na thread do jogo, acima dos 16,7 ms de 60 fps,
-antes do código do jogo. Cortar custo por comando não fecha a conta; é preciso paralelizar.
+- A consulta `GL_TIME_ELAPSED` do PS5 não mede a GPU: esvazia o lote de desenhos e espera a GPU no início
+  e no fim de cada chamada de renderização (~4 ms por quadro).
+- O perfil do PS5 (`PS2X_SAMP=1`, amostrador `4975eac`) mostra que **62% da thread de renderização está em
+  `std::hash` de inteiros da libc++**, que lá é murmur/cityhash, não a identidade como na libstdc++ do Linux.
+  Outros ~15% estão em `std::sort` de pares (chave, valor) por comando.
+- O envio de texturas não caiu com a troca de objetos (`e303297`): o custo é do próprio envio, não de uma
+  espera pela GPU.
 
-Plano: uma thread de GS que recebe os pacotes de VU1/GIF numa fila e faz a gravação dos comandos,
-como o MTVU/MTGS do PCSX2, deixando na thread do jogo só o código do EE. O PS5 tem 7 núcleos livres.
-Pontos de sincronia: leituras de VRAM pelo jogo (transferências GS→EE), registradores privilegiados
-do GS (CSR, SIGNAL/FINISH) e o fim do quadro. A validação é no Linux (determinismo e imagem idêntica
-com a thread ligada e desligada) antes de ir ao console.
+Para 60 fps faltam ~3 ms por quadro na thread de renderização: hash barato para as tabelas do laço e menos
+ordenações por comando. A thread do jogo fica em 10–12 ms por quadro.
 
 ## Estimativa refeita
 
-Estimativas minhas, a partir do que rodou no console em 2026-12-03.
+Estimativas minhas, a partir do que rodou no console em 2026-12-07.
 
 | Fase | Antes | Agora | Por quê |
 |---|---|---|---|
 | 2: boot | 3 dias a 2 semanas | fechada | Levou dois dias de testes no console |
 | 3: jogo de pé | 2 a 3 semanas | 1 semana | Input e áudio funcionam; restam overlay, saves e FMV |
-| 4: desempenho e imagem | 2 a 6 semanas | 2 a 3 semanas | Luta a ~36–45 fps; 60 depende da thread de GS (1 a 2 semanas) |
+| 4: desempenho e imagem | 2 a 6 semanas | 2 a 5 dias | Luta a 52–56 fps; 60 depende de trocar o hash e as ordenações do laço de renderização |
 | 5: release | 1 semana | 1 semana | Sem mudança |
 
 O renderer Vulkan deixou de ser a saída prevista: o gargalo medido é chamada ao driver e trabalho de
