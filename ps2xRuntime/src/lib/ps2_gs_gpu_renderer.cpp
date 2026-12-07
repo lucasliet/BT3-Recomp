@@ -867,8 +867,48 @@ namespace
     // and the draw keeps the previous replacement's pixels, which is the wrong-texture-on-some-
     // faces artifact (stage rocks: the faces that got a recycled object, not the ones that did not).
     bool poolableTex(const bt3Texture2D &t) { return t.format == BT3_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8; }
+    // [texrename] A texture rewritten in place (glTexSubImage2D) while an in-flight draw still samples it makes
+    // the PS5 driver retire that draw first -- the CPU waits for the GPU on every such upload, ~130 per fight
+    // frame, which made uploads ~40x slower than on Mesa desktop (which copies instead). With renaming, an
+    // update goes into another texture object and the old one is retired here; it returns to g_texPool only
+    // after kTexRetireCalls replay calls, when no queued draw can reference it any more.
+    struct RetiredTex { bt3Texture2D tex; uint64_t call; };
+    std::deque<RetiredTex> g_texRetired;
+    uint64_t g_texRenameCall = 0;
+    constexpr uint64_t kTexRetireCalls = 4;   // the driver keeps at most 8 in-flight batches, ~1-2 replay calls
+    bool texRenameOn()
+    {
+        static const bool on = [](){
+            const char *v = std::getenv("PS2X_TEXRENAME");
+#if defined(__PS5__)
+            return !(v && v[0] == '0');
+#else
+            return v && v[0] && v[0] != '0';
+#endif
+        }();
+        return on;
+    }
     uint32_t g_texUseGen = 0;
     inline uint64_t texPoolKey(int w, int h) { return (static_cast<uint64_t>(w) << 32) | static_cast<uint32_t>(h); }
+    /** Gives a no-longer-referenced texture back for reuse: straight to the pool, or through the retire queue under [texrename]. */
+    void poolTexture(const bt3Texture2D &t)
+    {
+        if (texRenameOn()) { g_texRetired.push_back(RetiredTex{t, g_texRenameCall}); return; }
+        g_texPool[texPoolKey(t.width, t.height)].push_back(t);
+    }
+    /** Moves retired textures the GPU can no longer be reading into the pool; called once per replay call. */
+    void ageRetiredTextures()
+    {
+        ++g_texRenameCall;
+        while (!g_texRetired.empty() && g_texRetired.front().call + kTexRetireCalls <= g_texRenameCall)
+        {
+            const bt3Texture2D t = g_texRetired.front().tex;
+            g_texRetired.pop_front();
+            auto &pool = g_texPool[texPoolKey(t.width, t.height)];
+            if (pool.size() < 8) pool.push_back(t);
+            else g_pendingUnload.push_back(t);   // drain forgets the id before deleting
+        }
+    }
 
     // ---- Frame interpolation (PS2X_INTERP) --------------------------------------------
     // BT3 is a fixed-timestep game: it sims + publishes a DrawCmd list at its native rate
@@ -8243,7 +8283,7 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
                             {   // same disposal as the eviction: recycle through the pool when it is on, else delete
                                 static const bool s_poolR = [](){ const char *v = std::getenv("PS2X_TEXPOOL"); return !(v && v[0] == '0'); }();
                                 auto &pool = g_texPool[texPoolKey(g->second.width, g->second.height)];
-                                if (s_poolR && poolableTex(g->second) && pool.size() < 8) pool.push_back(g->second);   // [texreplace] never pool compressed
+                                if (s_poolR && poolableTex(g->second) && pool.size() < 8) poolTexture(g->second);   // [texreplace] never pool compressed
                                 else g_pendingUnload.push_back(g->second);   // drain forgets the id before deleting
                                 g_glTex.erase(g);
                             }
@@ -8426,7 +8466,7 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
                         else
                         {
                             auto &pool = g_texPool[texPoolKey(g->second.width, g->second.height)];
-                            if (poolableTex(g->second) && pool.size() < 8) pool.push_back(g->second);   // [texreplace] never pool compressed
+                            if (poolableTex(g->second) && pool.size() < 8) poolTexture(g->second);   // [texreplace] never pool compressed
                             else { ps2xForgetTexId(g->second.id); forgetTexProps(g->second.id); ps2x::gfx::GsUnloadTexture(g->second); }
                         }
                         g_glTex.erase(g);
@@ -8484,6 +8524,7 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
     }
 
     ragStat.phase(2);
+    ageRetiredTextures();   // [texrename]
     // [uploadout] GL uploads outside m_mtx, then hand the bytes back.
     auto glUploadOne = [&](PendingUp &u)   // [deferdec] also used mid-loop for a just-decoded texture
     {
@@ -8509,8 +8550,37 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
             if (!compressed && glIt != g_glTex.end() && poolableTex(glIt->second)   // [texreplace] BC3 storage cannot take a glTexSubImage2D
                 && glIt->second.width == u.w && glIt->second.height == u.h)
             {
-                bt3UpdateTexture(glIt->second, u.rgba.data());
-                stampTexProps(glIt->second.id, u);
+                if (texRenameOn())
+                {   // [texrename] new contents go into an object no queued draw references
+                    bt3Texture2D t{};
+                    auto pit = g_texPool.find(texPoolKey(u.w, u.h));
+                    if (pit != g_texPool.end() && !pit->second.empty())
+                    {
+                        t = pit->second.back();
+                        pit->second.pop_back();
+                        bt3UpdateTexture(t, u.rgba.data());
+                        g_texFilterState.erase(t.id);   // [filtercache] as on the pool path below
+                    }
+                    else
+                    {
+                        bt3Image img{};
+                        img.data = u.rgba.data(); img.width = u.w; img.height = u.h; img.mipmaps = 1;
+                        img.format = u.fmt ? u.fmt : BT3_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;   // as the fresh allocation below
+                        t = ps2x::gfx::GsTexCreateFromImage(img);
+                        ps2xForgetTexId(t.id);
+                        bt3SetTextureFilter(t, TEXTURE_FILTER_POINT);
+                        g_texFilterState.set(t.id, 0u);
+                        bt3SetTextureWrap(t, TEXTURE_WRAP_CLAMP);
+                    }
+                    stampTexProps(t.id, u);
+                    poolTexture(glIt->second);
+                    glIt->second = t;
+                }
+                else
+                {
+                    bt3UpdateTexture(glIt->second, u.rgba.data());
+                    stampTexProps(glIt->second.id, u);
+                }
             }
             else
             {
