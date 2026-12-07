@@ -2435,7 +2435,21 @@ namespace
     unsigned int g_gpqIds[4] = {0u, 0u, 0u, 0u}; bool g_gpqIssued[4] = {false, false, false, false}; int g_gpqSlot = 0; bool g_gpqInit = false;
     std::atomic<uint64_t> g_gpuNsAccum{0}; std::atomic<uint64_t> g_gpuCallsAccum{0};
     std::atomic<uint64_t> g_gpuDropped{0};
-    bool gpuTimeOn() { static const bool s = [](){ const char *v = std::getenv("PS2X_GPUTIME"); return !(v && v[0] == '0'); }(); return s; }
+    bool gpuTimeOn()
+    {
+        static const bool s = [](){
+            const char *v = std::getenv("PS2X_GPUTIME");
+#if defined(__PS5__)
+            // The PS5 driver has no GPU timestamp: GL_TIME_ELAPSED takes the driver's submit lock at begin and at
+            // end, which flushes the deferred batch and waits for the GPU, and it reports the CPU time in between.
+            // Two waits per replay call, ~4 ms of a 20 ms fight frame (2026-12-06). PS2X_GPUTIME=1 opts back in.
+            return v && v[0] == '1';
+#else
+            return !(v && v[0] == '0');
+#endif
+        }();
+        return s;
+    }
     void gpuTimeBegin()
     {
         if (gpuSplitOn()) { gsFrameBegin(); return; }   // [gpusplit] class queries instead of the frame query
