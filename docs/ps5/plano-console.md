@@ -322,6 +322,9 @@ desenho.
   também foi testado, mas foi neutro dentro da variação e descartado. Medida no console pendente.
 - **Guardas dos lookups DATE:** A/B no mesmo binário deu apenas ~2% no `render(GL)` do replay e resultado
   inconsistente nas lutas; mudança descartada.
+- **Escrita direta de vértices empacotados:** especializar `rlPs2xEmitVertex` sem as checagens de overflow por
+  vértice preservou os pixels, mas o A/B no mesmo binário ficou em 0,735 ms/quadro desligado contra 0,745 ms
+  ligado no replay e a luta foi inconclusiva. Mudança descartada; o caminho continua usando os setters comuns.
 - **Cache de hot-call do dispatcher, de 512 para 4096 entradas:** guest de 6,37 para 6,20 ms, dentro da
   variação entre execuções da baseline (6,20 a 6,37 ms). Descartada.
 - Desligar sampler, censos e frameprof não mudou o FPS de forma relevante. Não há correção escondida em
