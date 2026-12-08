@@ -288,6 +288,19 @@ desenho.
   `glTextureBarrierNV` direto, que no driver do PS5 apenas envia o lote pendente. É a explicação
   provável para 75% das amostras da thread de renderização do console caírem em código de kernel. A
   medida no console fica pendente; `PS2X_TEXBARRIER_DIRECT=0` restaura a consulta para um A/B.
+- **Revisão CT16 sem contorno e com cache (`4a30b36`):** com contorno desligado (padrão), a revisão CT16
+  não é mais construída antes de descartar o composite (~2.900 passagens cruas/s a menos). Com contorno
+  ligado, o cache por assinatura TEXA, geração de escritas da página 336 e época de FBO reduz as
+  construções de 192 para 8/s no replay (31 quadros idênticos fora a variação do quadro 81/82;
+  `PS2X_GAREVIEWCACHE=0` restaura). Classe `composite` cai de 0,56 para 0,42 ms/quadro no Linux.
+- **`[datebin]` binariza na escrita (`898e715`):** draws com DATE (`dateEnable && fst == 1` em página de
+  display) gravam o alfa já binarizado no bit 7 dentro da faixa `[0, bw+2) x [0, 56)` (`uStoreABin` /
+  `uABand`), e o snapshot só roda quando um comando sem DATE tocou a página física (`realFbp`) ou um FBO
+  foi recriado; também fixa `uTcc=1` e `uAtst=-1` durante o snapshot para garantir o limiar `>= 128`
+  (`PS2X_DATEBIN_WRITE=0` restaura). No replay, 30 de 31 quadros são idênticos ao `PS2X_DATEBIN_WRITE=0`
+  (só o quadro 81 varia); na luta do Linux (`PS2X_LOOPSPLIT=1 PS2X_RAGSTAT=1`), snapshots caem de
+  ~3.170/s para 610/s (`nk=0`, -81%), flushes de `hud2d` caem de 10.491/s para 2.677/s e flushes totais
+  caem de 324 para 181 por quadro (-44%). Medida no console pendente.
 - **Cache de hot-call do dispatcher, de 512 para 4096 entradas:** guest de 6,37 para 6,20 ms, dentro da
   variação entre execuções da baseline (6,20 a 6,37 ms). Descartada.
 - Desligar sampler, censos e frameprof não mudou o FPS de forma relevante. Não há correção escondida em
@@ -306,7 +319,8 @@ O cruzamento de classe por sítio de flush numa luta do Linux (40 s, depois das 
 
 Dois limites da leitura. Um flush sem vértices pendentes não chega ao driver. E o `[datebin]` faz três
 submissões reais por snapshot, mais uma vazia, então trocar os três flushes explícitos por dois não
-ganharia nada no console; o que custa ali é o número de snapshots (cerca de 53 por quadro).
+ganharia nada no console; o que custava ali era o número de snapshots (~53/quadro antes de `898e715`,
+~10/quadro depois).
 
 O travamento intermitente do loading continua sem causa estabelecida. A caixa `savedata/notify.request`
 aceita `threads` desde `4837653`; numa ocorrência, deixar o title aberto e gravar esse pedido registra as
