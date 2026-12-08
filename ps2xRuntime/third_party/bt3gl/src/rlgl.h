@@ -2744,6 +2744,7 @@ int *rlGetShaderLocsDefault(void)
 // Load render batch
 #if defined(GRAPHICS_API_OPENGL_33)
 static void rlVbRingInit(int bufferElements);   /* [ps2x vbring] defined below */
+static void rlVbRingRelease(rlVertexBuffer *vb);   /* [ps2x vbdirect] gives a vertex buffer its own arrays back */
 #endif
 void ps2xRlglVbRingForget(unsigned int prog);
 rlRenderBatch rlLoadRenderBatch(int numBuffers, int bufferElements)
@@ -2892,6 +2893,9 @@ void rlUnloadRenderBatch(rlRenderBatch batch)
     // Unload all vertex buffers data
     for (int i = 0; i < batch.bufferCount; i++)
     {
+#if defined(GRAPHICS_API_OPENGL_33)
+        rlVbRingRelease(&batch.vertexBuffer[i]);   /* [ps2x vbdirect] the arrays must be the buffer's own before they are freed */
+#endif
         // Unbind VAO attribs data
         if (RLGL.ExtSupported.vao)
         {
@@ -2954,6 +2958,12 @@ typedef struct rlVbRing {
     void *fence[RL_VBRING_SEGS];
     unsigned int mvpProg[16]; float mvp[16][16]; int mvpN;   /* per-program cache of the last uploaded MVP */
     unsigned int constProg[16]; int constN;                   /* programs that already got colDiffuse/texture0 */
+    /* [ps2x vbdirect] the vertex buffer whose CPU arrays point into the ring, and the arrays they replaced */
+    rlVertexBuffer *armed;
+    int base;
+    float *cpuVertices, *cpuTexcoords, *cpuNormals;
+    unsigned char *cpuColors;
+    int cpuElementCount;
 } rlVbRing;
 static rlVbRing g_vbr = { 0 };
 static int g_vbrNoCache = -1;
@@ -3073,11 +3083,65 @@ static void rlVbRingFenceAndWait(int segStart, int segEnd)
     g_vbr.curSeg = segEnd;
 }
 
+/* [ps2x vbdirect] Give a vertex buffer back the arrays it had before rlVbRingArm(): its vertices are complete */
+static void rlVbRingDisarm(void)
+{
+    rlVertexBuffer *vb = g_vbr.armed;
+    vb->vertices = g_vbr.cpuVertices;
+    vb->texcoords = g_vbr.cpuTexcoords;
+    vb->normals = g_vbr.cpuNormals;
+    vb->colors = g_vbr.cpuColors;
+    vb->elementCount = g_vbr.cpuElementCount;
+    g_vbr.armed = NULL;
+}
+
+/* rlVbRingDisarm() when the given vertex buffer is the armed one; a no-op for any other */
+static void rlVbRingRelease(rlVertexBuffer *vb)
+{
+    if (g_vbr.armed == vb) rlVbRingDisarm();
+}
+
+/* [ps2x vbdirect] Point a vertex buffer's CPU arrays at the ring, where its next vertices go: they are then
+   written straight into GPU-visible memory and the flush has nothing to copy (the copy was the largest
+   single counter of the replay thread). A batch never crosses a ring segment: its capacity shrinks at a
+   segment's end, so the fence of the segment about to be overwritten is waited for here, before the first
+   store, instead of at the upload. Called at the end of a flush, when every earlier draw has been issued:
+   the same point in the command stream at which the upload used to place its fences. */
+static void rlVbRingArm(rlVertexBuffer *vb)
+{
+    int base = g_vbr.cursor;
+    if (base >= g_vbr.ringVerts) { base = 0; g_rlglVbRingWraps++; }
+    rlVbRingFenceAndWait(base/g_vbr.segVerts, base/g_vbr.segVerts);
+    if (g_vbr.armed) rlVbRingDisarm();
+    g_vbr.armed = vb;
+    g_vbr.base = base;
+    g_vbr.cpuVertices = vb->vertices;
+    g_vbr.cpuTexcoords = vb->texcoords;
+    g_vbr.cpuNormals = vb->normals;
+    g_vbr.cpuColors = vb->colors;
+    g_vbr.cpuElementCount = vb->elementCount;
+    vb->vertices = (float *)(g_vbr.map[0] + (size_t)base*3*sizeof(float));
+    vb->texcoords = (float *)(g_vbr.map[1] + (size_t)base*2*sizeof(float));
+    vb->normals = (float *)(g_vbr.map[2] + (size_t)base*3*sizeof(float));
+    vb->colors = g_vbr.map[3] + (size_t)base*4;
+    const int room = g_vbr.segVerts - base%g_vbr.segVerts;
+    if (vb->elementCount*4 > room) vb->elementCount = room/4;
+}
+
 /* copy the batch's CPU arrays into the ring; returns the ring base vertex of this batch */
 static int rlVbRingUpload(rlRenderBatch *batch)
 {
     const int n = RLGL.State.vertexCounter;
     const int nAligned = (n + 3) & ~3;
+    if (g_vbr.armed == &batch->vertexBuffer[batch->currentBuffer])
+    {
+        /* [ps2x vbdirect] the batch was written into the ring as it was built: hand its range over */
+        const int base = g_vbr.base;
+        rlVbRingDisarm();
+        g_vbr.cursor = base + nAligned;
+        g_rlglVbRingBytes += (unsigned long long)n*36;
+        return base;
+    }
     if (g_vbr.cursor + nAligned > g_vbr.ringVerts) { g_vbr.cursor = 0; g_rlglVbRingWraps++; }
     const int base = g_vbr.cursor;
     rlVbRingFenceAndWait(base/g_vbr.segVerts, (base + nAligned - 1)/g_vbr.segVerts);
@@ -3395,7 +3459,9 @@ static void rlDrawRenderBatchInner(rlRenderBatch *batch)
     RLGL.State.modelview = matModelView;
 
     // Reset RLGL.currentBatch->draws array
-    for (int i = 0; i < RL_DEFAULT_BATCH_DRAWCALLS; i++)
+    // Every entry from drawCounter on was reset by the flush that last left it, or was never used:
+    // resetting the whole array was 768 stores per flush for one or two entries on average.
+    for (int i = 0; i < batch->drawCounter; i++)
     {
         batch->draws[i].mode = RL_QUADS;
         batch->draws[i].vertexCount = 0;
@@ -3412,6 +3478,10 @@ static void rlDrawRenderBatchInner(rlRenderBatch *batch)
     // Change to next buffer in the list (in case of multi-buffering)
     batch->currentBuffer++;
     if (batch->currentBuffer >= batch->bufferCount) batch->currentBuffer = 0;
+#if defined(GRAPHICS_API_OPENGL_33)
+    if (g_vbr.on && g_vbr.persistent && g_vbr.armed != &batch->vertexBuffer[batch->currentBuffer])
+        rlVbRingArm(&batch->vertexBuffer[batch->currentBuffer]);   /* [ps2x vbdirect] */
+#endif
 #endif
 }
 
