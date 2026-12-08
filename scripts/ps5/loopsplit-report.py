@@ -21,7 +21,14 @@ def fight_reports(path, keep):
     :param keep: how many of the latest reports that name a fight class to keep
     :return: list of report lines
     """
-    reports = [line for line in Path(path).read_text(errors="replace").splitlines() if line.startswith("[loopsplit]")]
+    reports = []
+    for line in Path(path).read_text(errors="replace").splitlines():
+        if not line.startswith("[loopsplit]"):
+            continue
+        # A concurrent writer can splice a second tag into a report; its remaining classes are lost.
+        if line.find("[", len("[loopsplit]")) >= 0:
+            continue
+        reports.append(line)
     return [line for line in reports if "geomRun" in line or "decal" in line][-keep:]
 
 
@@ -82,4 +89,5 @@ def main():
     print_totals(totals, sites, len(reports), source)
 
 
-main()
+if __name__ == "__main__":
+    main()
