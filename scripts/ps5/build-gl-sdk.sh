@@ -17,10 +17,20 @@ source "$T/env.sh"
 OPENGL_SRC="$T/src/ps5-opengl"
 BOILERPLATE="$T/src/ps5-native-app-boilerplate"
 SDL_SRC="$T/src/SDL"
+RGBA8_UPLOAD_PATCH="$ROOT/scripts/ps5/patches/ps5-opengl-rgba8-upload.patch"
+MESA_LEXER_PATCH="$ROOT/scripts/ps5/patches/mesa-program-lexer-posix.patch"
+MESA_SRC="$OPENGL_SRC/third_party/mesa-26.2.0"
+PATCH_STAMP="ps5-opengl-rgba8-$(cat "$RGBA8_UPLOAD_PATCH" "$MESA_LEXER_PATCH" | sha256sum | cut -c1-16)"
 
 step_done() { [[ -f "$MARKERS/$1" ]]; }
 mark_done() { touch "$MARKERS/$1"; }
 
+if git -C "$OPENGL_SRC" apply --check "$RGBA8_UPLOAD_PATCH" 2>/dev/null; then
+    git -C "$OPENGL_SRC" apply "$RGBA8_UPLOAD_PATCH"
+elif ! git -C "$OPENGL_SRC" apply --reverse --check "$RGBA8_UPLOAD_PATCH" 2>/dev/null; then
+    echo "ps5-opengl RGBA8 upload patch does not apply to the pinned checkout" >&2
+    exit 1
+fi
 if ! step_done boilerplate-native-deps; then
     echo "==> boilerplate native dependencies (zlib for the host tool)"
     bash "$BOILERPLATE/tools/setup-native-dependencies.sh"
@@ -38,6 +48,17 @@ if ! step_done ps5-opengl-sources; then
         sleep 15
     done
     mark_done ps5-opengl-sources
+fi
+
+if patch --dry-run --forward -p1 -d "$MESA_SRC" < "$MESA_LEXER_PATCH" >/dev/null 2>&1; then
+    patch --forward -p1 -d "$MESA_SRC" < "$MESA_LEXER_PATCH" >/dev/null
+elif ! patch --dry-run --reverse -p1 -d "$MESA_SRC" < "$MESA_LEXER_PATCH" >/dev/null 2>&1; then
+    echo "Mesa lexer patch does not apply to the pinned source" >&2
+    exit 1
+fi
+if ! step_done "$PATCH_STAMP"; then
+    rm -f "$MARKERS/ps5-opengl-sdk"
+    mark_done "$PATCH_STAMP"
 fi
 
 if ! step_done ps5-opengl-sdk; then

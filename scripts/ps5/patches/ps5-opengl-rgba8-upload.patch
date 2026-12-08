@@ -1,0 +1,158 @@
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index 9631cc4..d0c8445 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -7171,6 +7171,61 @@ ps5_transfer_flush_region(struct pipe_context *context,
+    ps5_publish_transfer_write(transfer, box);
+ }
+ 
++/* Full RGBA8 uploads can reuse the X terms and copy four adjacent pixels at once.
++ * Other formats, levels, layers, samples and subregions keep the scalar path. */
++static bool
++ps5_transfer_write_full_rgba8(struct ps5_transfer *transfer,
++                              struct ps5_resource *resource)
++{
++   const struct pipe_box *box = &transfer->base.box;
++   const unsigned width = resource->base.width0;
++   const unsigned height = resource->base.height0;
++   if (transfer->base.level != 0 ||
++       (resource->base.format != PIPE_FORMAT_R8G8B8A8_UNORM &&
++        resource->base.format != PIPE_FORMAT_R8G8B8A8_SRGB) ||
++       MAX2(resource->base.nr_samples, 1u) != 1u ||
++       box->x != 0 || box->y != 0 || box->z != 0 ||
++       (unsigned)box->width != width || (unsigned)box->height != height ||
++       box->depth != 1 || ps5_tiled_rgba8_width(resource) != width)
++      return false;
++
++   size_t x_offsets[128];
++   const unsigned x_count = width < (unsigned)ARRAY_SIZE(x_offsets) ? width : (unsigned)ARRAY_SIZE(x_offsets);
++   for (unsigned x = 0; x < x_count; ++x) {
++      x_offsets[x] = ps5_tiled_color_offset(resource->base.format, x, 0, width, 0);
++      if (x_offsets[x] == SIZE_MAX)
++         return false;
++   }
++
++   for (unsigned y = 0; y < height; ++y) {
++      for (unsigned first_x = 0; first_x < width; first_x += ARRAY_SIZE(x_offsets)) {
++         const size_t row = ps5_tiled_color_offset(resource->base.format,
++                                                   first_x, y, width, 0);
++         const unsigned count = width - first_x < (unsigned)ARRAY_SIZE(x_offsets)
++            ? width - first_x : (unsigned)ARRAY_SIZE(x_offsets);
++         for (unsigned x = 0; x < count;) {
++            const unsigned pixels = count - x < 4u ? count - x : 4u;
++            const unsigned bytes = pixels * 4u;
++            const size_t tiled = (row & ~(size_t)0xffff) +
++               (x_offsets[x] & ~(size_t)0xffff) +
++               ((row ^ x_offsets[x]) & 0xffff);
++            if (tiled > resource->allocation_size ||
++                resource->allocation_size - tiled < bytes)
++               return false;
++            uint8_t *dst = resource->data + tiled;
++            const uint8_t *src = (const uint8_t *)transfer->staging +
++               (size_t)y * transfer->base.stride + (size_t)(first_x + x) * 4u;
++            if (pixels == 4u)
++               memcpy(dst, src, 16);
++            else
++               memcpy(dst, src, bytes);
++            x += pixels;
++         }
++      }
++   }
++   return true;
++}
++
+ static void
+ ps5_transfer_unmap(struct pipe_context *context,
+                    struct pipe_transfer *transfer)
+@@ -7240,28 +7295,30 @@ ps5_transfer_unmap(struct pipe_context *context,
+          ps5_flush_gpu_data(resource->stencil_data,
+                             resource->stencil_allocation_size);
+    } else if (ps5->staging && (transfer->usage & PIPE_MAP_WRITE)) {
+-      size_t layer_base =
+-         (size_t)(unsigned)transfer->box.z * resource->layer_stride;
+-      unsigned format_size = ps5_texture_format_size(resource->base.format);
++      if (!ps5_transfer_write_full_rgba8(ps5, resource)) {
++         size_t layer_base =
++            (size_t)(unsigned)transfer->box.z * resource->layer_stride;
++         unsigned format_size = ps5_texture_format_size(resource->base.format);
+ 
+-      for (unsigned y = 0; y < (unsigned)transfer->box.height; ++y) {
+-         for (unsigned x = 0; x < (unsigned)transfer->box.width; ++x) {
+-            const unsigned samples = MAX2(resource->base.nr_samples, 1u);
+-            for (unsigned sample = 0; sample < samples; ++sample) {
+-               size_t tiled = layer_base + (samples == 4
+-                  ? ps5_tiled_color_msaa4_offset(resource->base.format,
+-                       (unsigned)transfer->box.x + x, (unsigned)transfer->box.y + y,
+-                       sample, resource->base.width0, (unsigned)transfer->box.z)
+-                  : ps5_tiled_color_offset(resource->base.format,
+-                       (unsigned)transfer->box.x + x, (unsigned)transfer->box.y + y,
+-                       ps5_tiled_rgba8_width(resource), (unsigned)transfer->box.z));
++         for (unsigned y = 0; y < (unsigned)transfer->box.height; ++y) {
++            for (unsigned x = 0; x < (unsigned)transfer->box.width; ++x) {
++               const unsigned samples = MAX2(resource->base.nr_samples, 1u);
++               for (unsigned sample = 0; sample < samples; ++sample) {
++                  size_t tiled = layer_base + (samples == 4
++                     ? ps5_tiled_color_msaa4_offset(resource->base.format,
++                          (unsigned)transfer->box.x + x, (unsigned)transfer->box.y + y,
++                          sample, resource->base.width0, (unsigned)transfer->box.z)
++                     : ps5_tiled_color_offset(resource->base.format,
++                          (unsigned)transfer->box.x + x, (unsigned)transfer->box.y + y,
++                          ps5_tiled_rgba8_width(resource), (unsigned)transfer->box.z));
+ 
+-               if (tiled <= resource->allocation_size &&
+-                   resource->allocation_size - tiled >= format_size)
+-                  memcpy(resource->data + tiled,
+-                         (uint8_t *)ps5->staging +
+-                            y * transfer->stride + x * format_size,
+-                         format_size);
++                  if (tiled <= resource->allocation_size &&
++                      resource->allocation_size - tiled >= format_size)
++                     memcpy(resource->data + tiled,
++                            (uint8_t *)ps5->staging +
++                               y * transfer->stride + x * format_size,
++                            format_size);
++               }
+             }
+          }
+       }
+diff --git a/tests/ps5/test_depth_subresources.py b/tests/ps5/test_depth_subresources.py
+index 95681bc..9c00454 100644
+--- a/tests/ps5/test_depth_subresources.py
++++ b/tests/ps5/test_depth_subresources.py
+@@ -51,7 +51,8 @@ code = r'''
+ #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+ #define BITFIELD_BIT(i) (1u << (i))
+ enum { PIPE_BUFFER, PIPE_TEXTURE_2D, PIPE_TEXTURE_3D, PIPE_TEXTURE_2D_ARRAY };
+-enum pipe_format { PIPE_FORMAT_Z32_FLOAT, PIPE_FORMAT_Z32_FLOAT_S8X24_UINT };
++enum pipe_format { PIPE_FORMAT_Z32_FLOAT, PIPE_FORMAT_Z32_FLOAT_S8X24_UINT,
++    PIPE_FORMAT_R8G8B8A8_UNORM, PIPE_FORMAT_R8G8B8A8_SRGB };
+ enum { PIPE_MAP_READ=1, PIPE_MAP_WRITE=2, PIPE_BIND_RENDER_TARGET=4,
+        PIPE_BIND_DEPTH_STENCIL=8, PIPE_CLEAR_DEPTH=16, PIPE_CLEAR_STENCIL=32 };
+ struct pipe_resource { unsigned bind,target,format,width0,height0,depth0,
+@@ -99,7 +100,8 @@ for name in ('ps5_float_bits', 'ps5_tiled_depth_layer_xor', 'ps5_tiled_surface_s
+              'ps5_tiled_rgba8_width', 'ps5_surface_width', 'ps5_surface_height',
+              'ps5_surface_layer_count', 'ps5_stage_depth_surface',
+              'ps5_transfer_alloc_staging', 'ps5_transfer_free_staging',
+-             'ps5_transfer_map', 'ps5_publish_transfer_write', 'ps5_transfer_unmap', 'ps5_clear_bounds',
++             'ps5_transfer_map', 'ps5_publish_transfer_write', 'ps5_transfer_write_full_rgba8',
++             'ps5_transfer_unmap', 'ps5_clear_bounds',
+              'ps5_clear_words', 'ps5_clear_depth_stencil'):
+     code += function(name)
+ for samples, bpe, name, tile in ((1,4,'depth',128), (1,1,'stencil',256),
+diff --git a/tests/ps5/test_transfer_staging.py b/tests/ps5/test_transfer_staging.py
+index e2ff50d..337a160 100644
+--- a/tests/ps5/test_transfer_staging.py
++++ b/tests/ps5/test_transfer_staging.py
+@@ -51,9 +51,11 @@ code = r'''
+ #define PS5_RENDER_HEIGHT 1080
+ #define MAX2(a,b) ((a) > (b) ? (a) : (b))
+ #define MIN2(a,b) ((a) < (b) ? (a) : (b))
++#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+ #define CLAMP(v,lo,hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
+ enum { PIPE_BUFFER, PIPE_TEXTURE_2D, PIPE_TEXTURE_3D, PIPE_TEXTURE_2D_ARRAY };
+-enum pipe_format { COLOR, PIPE_FORMAT_Z32_FLOAT, PIPE_FORMAT_Z32_FLOAT_S8X24_UINT, COLOR_UINT, COLOR16, COMPRESSED };
++enum pipe_format { COLOR, PIPE_FORMAT_Z32_FLOAT, PIPE_FORMAT_Z32_FLOAT_S8X24_UINT, COLOR_UINT, COLOR16, COMPRESSED,
++    PIPE_FORMAT_R8G8B8A8_UNORM, PIPE_FORMAT_R8G8B8A8_SRGB };
+ enum { PIPE_MAP_READ=1, PIPE_MAP_WRITE=2, PIPE_BIND_RENDER_TARGET=4, PIPE_BIND_DEPTH_STENCIL=8 };
+ struct pipe_resource { unsigned bind, target, format, width0, height0, depth0,
+     array_size, last_level, nr_samples, nr_storage_samples; };
