@@ -44,6 +44,8 @@ uniform float uIdxMode;
 uniform float uIdxScale;
 uniform float uFboOne;
 uniform float uTcc;
+uniform float uStoreABin;
+uniform vec2 uABand;
 uniform float uASplit;
 uniform vec4  uTexa;
 uniform float uABl128;
@@ -120,6 +122,7 @@ void main()
     finalColor = vec4(clamp(c.rgb * bright * uSubScale, 0.0, 1.0), aStore);
     if (uUViz > 1.5) finalColor = vec4(t.rgb, 1.0);
     else if (uUViz > 0.5) finalColor = vec4(stq.x * 4.0, (stq.y - 0.5) * 2.0, t.a, 1.0);
+    if (uStoreABin > 0.5 && gl_FragCoord.x < uABand.x && gl_FragCoord.y >= uABand.y) finalColor.a = (floor(aStore * 255.0 + 0.5) >= 128.0) ? 1.0 : 0.0;
 }
 )GLSL";
 } }

@@ -1540,7 +1540,7 @@ namespace
             {"uIdxScale",1},{"uFboOne",1},{"uTcc",1},{"uASplit",1},{"uTexa",4},
             {"uABl128",1},{"uTfx",1},{"uProjClip",1},{"uAScale",1},{"uAlphaFix",2},
             {"uAtst",1},{"uAref",1},{"uFba",1},{"uForceA",1},{"uZTex",1},{"uZScale",1},
-            {"uPerspQ",1},{"uRegion",4},
+            {"uPerspQ",1},{"uRegion",4},{"uStoreABin",1},{"uABand",2},
         };
         static const int N = (int)(sizeof(u) / sizeof(u[0]));
         static int loc[N];
@@ -1636,6 +1636,9 @@ namespace
     constexpr unsigned kCelTextureSlot = 7;   // [celfuse] rlgl's batch only binds units 0..4
     int g_locUViz = -1;                 // PS2X_UVIZ: dump interpolated u
     int g_locTexa = -1;                 // GS TEXA for render-target sources
+    int g_locStoreABin = -1, g_locABand = -1;    // [datebin] the HUD band's alpha binarization on write
+    uint64_t g_dispWriteGen[2] = {0u, 0u};        // [datebin] commands replayed into each display page since the band's last snap
+    uint64_t g_dispSnapGen[2] = {0u, 0u}, g_dispSnapEpoch = 0u;   // the counters when that page was last snapped
     int g_locTfx = -1;                  // GS TEX0.TFX
     int g_locProjClip = -1;             // shadow-decal projection clip
     const GsGpuRenderer::DrawCmd *g_dbgDecalCmd = nullptr;   // [decaldbg]
@@ -1706,6 +1709,8 @@ namespace
         // Alpha units: textures + vertex colors are stored GS-scaled (0x80 -> 1.0), so the
         // shader's pre-clamp alpha == GS Af/128; uAref is passed as AREF/128 to match.
         "uniform float uTcc;\n"
+        "uniform float uStoreABin;\n"   // [datebin] in the HUD band, store this draw's alpha as its bit 7: what the band snap leaves
+        "uniform vec2 uABand;\n"        // [datebin] x=band right edge, y=band bottom edge in GL window coords
         "uniform float uASplit;\n"   // GS TEX0.TCC: 0 = texture is RGB-only, alpha from the vertex
         "uniform vec4 uTexa;\n"
         "uniform float uABl128;\n"  // GS TEXA (ta0, ta1, aem, mode) for render-target sources
@@ -1891,6 +1896,7 @@ namespace
         // SAMPLER actually sees can be read back out of the frame and histogrammed.
         "  if (uUViz > 1.5) finalColor = vec4(t.rgb, 1.0);\n"   // [decaldbg 7] the raw sampled texel
         "  else if (uUViz > 0.5) finalColor = vec4(stq.x * 4.0, (stq.y - 0.5) * 2.0, t.a, 1.0);\n"   // [decaldbg 6] R = u (x4: region), G = v (region), B = synthesised alpha
+        "  if (uStoreABin > 0.5 && gl_FragCoord.x < uABand.x && gl_FragCoord.y >= uABand.y) finalColor.a = (floor(aStore * 255.0 + 0.5) >= 128.0) ? 1.0 : 0.0;\n"
         "}\n";
 }
 
@@ -7758,6 +7764,10 @@ void GsGpuRenderer::ensureGl(int w, int h)
         if (g_locSubScale >= 0) { float one = 1.0f; bt3SetShaderValue(g_shader, g_locSubScale, &one, BT3_SHADER_UNIFORM_FLOAT); }
         g_locAScale = bt3GetShaderLocation(g_shader, "uAScale");
         g_locTexa = bt3GetShaderLocation(g_shader, "uTexa");
+        g_locStoreABin = bt3GetShaderLocation(g_shader, "uStoreABin");
+        if (g_locStoreABin >= 0) { float z = 0.0f; bt3SetShaderValue(g_shader, g_locStoreABin, &z, BT3_SHADER_UNIFORM_FLOAT); }
+        g_locABand = bt3GetShaderLocation(g_shader, "uABand");
+        if (g_locABand >= 0) { const float z[2] = {0.0f, 0.0f}; bt3SetShaderValue(g_shader, g_locABand, z, BT3_SHADER_UNIFORM_VEC2); }
         g_locABl128 = bt3GetShaderLocation(g_shader, "uABl128");
         g_locTfx = bt3GetShaderLocation(g_shader, "uTfx");
         g_locProjClip = bt3GetShaderLocation(g_shader, "uProjClip");
@@ -9445,7 +9455,29 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
         ps2x::gfx::GsGlColorMask((want & 1) != 0, (want & 2) != 0, (want & 4) != 0, (want & 8) != 0);   // [gsgl]
         curMask = want;
     };
+    float curStoreABin = -1.0f;
+    float curABandX = -1.0f, curABandY = -1.0f;
+    auto applyStoreABin = [&](bool on, float bandX, float bandY) {
+        const float want = on ? 1.0f : 0.0f;
+        if (g_locStoreABin < 0) return;
+        if (want == curStoreABin && (!on || (bandX == curABandX && bandY == curABandY))) return;
+        if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; }   // [flushcoalesce]
+        bt3SetShaderValue(g_shader, g_locStoreABin, &want, BT3_SHADER_UNIFORM_FLOAT);
+        curStoreABin = want;
+        if (on && g_locABand >= 0 && (bandX != curABandX || bandY != curABandY))
+        {
+            const float v[2] = {bandX, bandY};
+            bt3SetShaderValue(g_shader, g_locABand, v, BT3_SHADER_UNIFORM_VEC2);
+            curABandX = bandX; curABandY = bandY;
+        }
+    };
     auto endMode = [&]() { if (inMode) { flushBatch(__LINE__);
+        if (curStoreABin > 0.5f && g_locStoreABin >= 0)
+        {
+            const float z = 0.0f;
+            bt3SetShaderValue(g_shader, g_locStoreABin, &z, BT3_SHADER_UNIFORM_FLOAT);
+            curStoreABin = 0.0f;
+        }
         // Leave depth OFF at FBO/mode boundaries so transfer blits and the present pass are
         // never depth-tested; the next depth-using draw re-enables via applyDepth().
         if (depthOn && curDepthTest != 0) { bt3rlDisableDepthTest(); bt3rlEnableDepthMask(); curDepthTest = 0; curDepthFunc = -1; curDepthWrite = 1; }
@@ -10538,7 +10570,13 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
     // and boot screens stay exactly as before. PS2X_WSHUD: 1=edge-anchored (default),
     // 2=center-anchored (whole HUD compresses toward center), 0=off.
     float wsHudInv = 1.0f;
-    bool dateSnapDone = false;   // [datebin] once per render call (re-snap is idempotent)
+    static const bool s_dbin = [](){ const char *v = std::getenv("PS2X_DATEBIN"); return !(v && v[0] == '0'); }();
+    static const bool s_dbinWrite = [](){ const char *v = std::getenv("PS2X_DATEBIN_WRITE"); return !(v && v[0] == '0'); }();
+    auto isDateBinCmd = [&](const DrawCmd &q) -> bool {
+        return s_dbin && wsHudInv != 1.0f && q.dateEnable && q.fst == 1u
+            && !q.isTransfer && !q.isVramBlit && !q.isDecode && !q.isAliasPass
+            && (q.destFbp == 0u || q.destFbp == 112u);
+    };
     static const int s_wshudMode = [](){ const char *v = std::getenv("PS2X_WSHUD"); return v ? std::atoi(v) : 1; }();
     {
         extern float g_ps2xWsHudInv;
@@ -10623,6 +10661,11 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
         const uint32_t nTri = DC[ci].triCount;
         if (ti == 0u) gsSwitch(gsClassOf(DC[ci]));   // [gpusplit]
         if (ti == 0u && (DC[ci].destFbp == 336u || DC[ci].isTransfer || DC[ci].isVramBlit || DC[ci].isDecode)) ++g_revGen;   // [gpualias] the page-336 re-view cache
+        const bool gatedHud = isDateBinCmd(DC[ci]);
+        const uint32_t dispTargetFbp = DC[ci].isTransfer ? DC[ci].xDstFbp : DC[ci].destFbp;
+        const uint32_t dispRealFbp = s_atlas ? dispTargetFbp : realFbpFor(dispTargetFbp);
+        const int dispSlot = (dispRealFbp == 0u) ? 0 : (dispRealFbp == 112u) ? 1 : -1;
+        if (ti == 0u && !DC[ci].isDecode && !gatedHud && dispSlot >= 0) ++g_dispWriteGen[dispSlot];
         if (ti == 0u) loopSplitMark(loopSplitClassOf(DC[ci]));   // [loopsplit]
         if (ti == 0u)
         {   // [hudtrace] stage 0: a HUD-class command entered the loop body
@@ -10744,50 +10787,6 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
                              c.srcTbp0, (unsigned)c.srcPsm, c.srcRendered?1:0, c.srcUploaded?1:0,
                              c.srcIndexed?1:0, c.texKey?1:0, c.depthTest?1:0,
                              (unsigned)c.depthFunc, c.abe?1:0, (unsigned)c.blendMode, c.fbmsk, c.dateEnable?1:0);
-            }
-        }
-        {   // [datebin] GS DATE tests ONLY alpha bit7 (>=0x80: binary); our blend
-            // approximation is proportional to the full alpha value. Under the bar the
-            // framebuffer holds leftover SCENE alpha -- flat 43 in 4:3 (uniform 17% leak,
-            // invisible) but a 166-gradient slab + 253 blobs in widescreen (the projection
-            // shift slides different sky/effect alpha under the bar) = the visible dark/
-            // washed bar ends. Before the frame's first DATE-gated HUD draw, snap the HUD
-            // band's alpha to hardware semantics: one clamped subtract of 127/255, then
-            // eight saturating doublings (>=128 -> 255, else 0). Runs after the outline/
-            // mask machinery (scene-time) has consumed real scene alpha. PS2X_DATEBIN=0
-            // disables.
-            static const bool s_dbin = [](){ const char *v = std::getenv("PS2X_DATEBIN"); return !(v && v[0] == '0'); }();
-            // snap before EVERY gated draw, not once per frame: the game interleaves
-            // mask writes and gated draws per element, so alpha written after a single
-            // early snap reaches the gate raw (a 128-write reads as a 50% leak in the
-            // lerp while hardware bit7 says full pass) -- the residual wash the user
-            // kept seeing. The snap is idempotent on already-binary alpha.
-            if (s_dbin && wsHudInv != 1.0f && c.dateEnable && c.fst == 1u
-                && !c.isTransfer && !c.isVramBlit && !c.isDecode && !c.isAliasPass
-                && (c.destFbp == 0u || c.destFbp == 112u))
-            {
-                dateSnapDone = true;
-                flushBatch(__LINE__);
-                const float bw = (g_ps2xWsSrcW >= 320.0f && g_ps2xWsSrcW <= 1024.0f) ? g_ps2xWsSrcW : 512.0f;
-                bt3rlColorMask(false, false, false, true);
-                // pass 1: dstA = clamp(dstA - 127/255)
-                bt3rlSetBlendMode(BT3RL_BLEND_ALPHA);
-                bt3rlSetBlendFactorsSeparate(1 /*ONE*/, 1 /*ONE*/, 1 /*ONE*/, 1 /*ONE*/,
-                                          0x8006 /*FUNC_ADD*/, 0x800B /*FUNC_REVERSE_SUBTRACT*/);
-                bt3rlSetBlendMode(BT3RL_BLEND_CUSTOM_SEPARATE);
-                bt3DrawRectangle(0, 0, (int)bw + 2, 56, Color{0, 0, 0, 127});
-                flushBatch(__LINE__);
-                // passes 2..9: dstA = clamp(2*dstA)
-                bt3rlSetBlendMode(BT3RL_BLEND_ALPHA);
-                bt3rlSetBlendFactorsSeparate(1, 1, 0x0304 /*DST_ALPHA*/, 1 /*ONE*/,
-                                          0x8006, 0x8006);
-                bt3rlSetBlendMode(BT3RL_BLEND_CUSTOM_SEPARATE);
-                drawStackedRects((float)((int)bw + 2), 56.0f, 8);
-                flushBatch(__LINE__);
-                bt3rlColorMask(true, true, true, true);
-                curBlendOn = -1; curBlendEq = -1; curBlendFix = -1;   // force blend reapply
-                static int s_dbn = 0;
-                if (s_dbn < 3) { ++s_dbn; std::fprintf(stderr, "[datebin] snapped HUD band alpha (w=%.0f)\n", bw); }
             }
         }
         // [wsrtskip] A draw that OPAQUELY samples a live render target is scene
@@ -12302,7 +12301,10 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
 #if defined(_WIN32)
             if (d3dGsOn() && d3dGsEnsure()) d3dGsBlitVram(c); else
 #endif
-            blitVramPageToBoundFbo(c);
+            {
+                applyStoreABin(false, 0.0f, 0.0f);
+                blitVramPageToBoundFbo(c);
+            }
             {   // [blitw] PS2X_BLITW=<x>,<y>: arm the [darkw] sentinel on a character pixel
                 // right after the SWOUTLINE blit lands ([swodraw] proves it lands, ratio
                 // 1.000), so the existing watcher names the command that erases it before
@@ -12350,9 +12352,86 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
             curBlendOn = -1; curBlendEq = -1; curTcc = -1.0f; curDepthFunc = -1; g_curAlphaFix = AlphaFix{-1.0f, -1.0f};
             continue;
         }
+        bool applyBin = false;
+        float bandX = 0.0f, bandY = 0.0f;
+        if (gatedHud)
+        {
+            // [datebin] GS DATE tests only alpha bit7 (>=0x80). Instead of re-snapping the HUD band
+            // before every consecutive gated draw, binarize the written alpha inside the band on each
+            // gated draw and only re-snap when a non-gated command touched this display FBO (or an
+            // FBO was recreated). PS2X_DATEBIN=0 disables all of datebin; PS2X_DATEBIN_WRITE=0 keeps
+            // the legacy snap-every-gated-draw path.
+            const float bw = (g_ps2xWsSrcW >= 320.0f && g_ps2xWsSrcW <= 1024.0f) ? g_ps2xWsSrcW : 512.0f;
+            auto dbit = g_fbos.find(curRealFbp);
+            const bool bandKnown = !s_atlas && s_dbinWrite && dispSlot >= 0 && curRealFbp == dispRealFbp
+                                && dbit != g_fbos.end() && dbit->second.rt.id != 0 && dbit->second.h > 56;
+            const bool needSnap = !bandKnown || g_dispSnapEpoch != g_fboEpoch
+                                || g_dispSnapGen[dispSlot] != g_dispWriteGen[dispSlot];
+            if (needSnap)
+            {
+                applyStoreABin(false, 0.0f, 0.0f);
+                flushBatch(__LINE__);
+                if (g_locTcc >= 0 && curTcc != 1.0f) { const float one = 1.0f; bt3SetShaderValue(g_shader, g_locTcc, &one, BT3_SHADER_UNIFORM_FLOAT); curTcc = 1.0f; }
+                if (g_locAtst >= 0 && curAtst >= 0.0f) { const float off = -1.0f; bt3SetShaderValue(g_shader, g_locAtst, &off, BT3_SHADER_UNIFORM_FLOAT); curAtst = -1.0f; }
+                bt3rlColorMask(false, false, false, true);
+                bt3rlSetBlendMode(BT3RL_BLEND_ALPHA);
+                bt3rlSetBlendFactorsSeparate(1 /*ONE*/, 1 /*ONE*/, 1 /*ONE*/, 1 /*ONE*/,
+                                             0x8006 /*FUNC_ADD*/, 0x800B /*FUNC_REVERSE_SUBTRACT*/);
+                bt3rlSetBlendMode(BT3RL_BLEND_CUSTOM_SEPARATE);
+                bt3DrawRectangle(0, 0, (int)bw + 2, 56, Color{0, 0, 0, 127});
+                flushBatch(__LINE__);
+                bt3rlSetBlendMode(BT3RL_BLEND_ALPHA);
+                bt3rlSetBlendFactorsSeparate(1, 1, 0x0304 /*DST_ALPHA*/, 1 /*ONE*/,
+                                             0x8006, 0x8006);
+                bt3rlSetBlendMode(BT3RL_BLEND_CUSTOM_SEPARATE);
+                drawStackedRects((float)((int)bw + 2), 56.0f, 8);
+                flushBatch(__LINE__);
+                bt3rlColorMask(true, true, true, true);
+                ps2x::gfx::GsGlColorMask(true, true, true, true);
+                curMask = 15;
+                curBlendOn = -1; curBlendEq = -1; curBlendFix = -1;
+                static int s_dbn = 0;
+                if (s_dbn < 3) { ++s_dbn; std::fprintf(stderr, "[datebin] snapped HUD band alpha (w=%.0f)\n", bw); }
+                if (bandKnown)
+                {
+                    g_dispSnapEpoch = g_fboEpoch;
+                    g_dispSnapGen[dispSlot] = g_dispWriteGen[dispSlot];
+                }
+                else if (dispSlot >= 0)
+                {
+                    ++g_dispWriteGen[dispSlot];
+                }
+            }
+            if (bandKnown)
+            {
+                applyBin = true;
+                bandX = (float)(((int)bw + 2) * dbit->second.scale);
+                bandY = (float)((dbit->second.h - 56) * dbit->second.scale);
+            }
+            {
+                static unsigned long dbSeen = 0, dbSnaps = 0, dbNotKnown = 0, dbEpoch = 0, dbWrite = 0;
+                ++dbSeen;
+                if (needSnap)
+                {
+                    ++dbSnaps;
+                    if (!bandKnown) ++dbNotKnown;
+                    else if (g_dispSnapEpoch != g_fboEpoch) ++dbEpoch;
+                    else ++dbWrite;
+                }
+                static const bool s_rs = [](){ const char *v = std::getenv("PS2X_RAGSTAT"); return v && v[0] && v[0] != '0'; }();
+                if (s_rs)
+                {
+                    static auto last = std::chrono::steady_clock::now();
+                    const auto now = std::chrono::steady_clock::now();
+                    if (std::chrono::duration<double>(now - last).count() >= 1.0)
+                    { last = now; std::fprintf(stderr, "[datebin-stat] gated=%lu snaps=%lu (nk=%lu ep=%lu wr=%lu)\n", dbSeen, dbSnaps, dbNotKnown, dbEpoch, dbWrite); dbSeen = dbSnaps = dbNotKnown = dbEpoch = dbWrite = 0; }
+                }
+            }
+        }
         applyBlend(c); // GS ALPHA-reg-aware: opaque / standard-alpha / FIX-opaque / subtractive
         applyAlphaTest(c); // GS TEST.ATE shader discard (alpha-keyed cutouts/overlays)
         applyTcc(c);       // GS TEX0.TCC: RGB-only textures take alpha from the vertex
+        applyStoreABin(applyBin, bandX, bandY);
         {   // PS2X_FORCEA224=<mode>: apply the uForceA override ONLY to textured draws into page
             // 224 (the mask composites), so the untextured wipes keep their real value.
             static const float s_fa224 = [](){ const char *v = std::getenv("PS2X_FORCEA224"); return (v && v[0]) ? (float)std::atof(v) : 0.0f; }();
@@ -19439,6 +19518,8 @@ if (done.size() < 14 && !done.count(c.texKey))
         static const bool s_tf = [](){ const char *v = std::getenv("PS2X_TAILFLUSH"); return !(v && v[0] == '0'); }();
         if (s_tf) flushBatch(__LINE__);
     }
+    cmdFlushed = false;
+    applyStoreABin(false, 0.0f, 0.0f);
     clrProbeCols("post-loop", frameGen);
 
     // ---- segment render ends here (renderRange) -------------------------------------
