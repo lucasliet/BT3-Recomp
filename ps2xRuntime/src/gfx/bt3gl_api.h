@@ -107,6 +107,7 @@ using bt3Font = Font;            // [netmenu2d]
 #define bt3rlNormal3f rlNormal3f
 #define bt3rlNormalRaw3f rlNormalRaw3f
 #define bt3rlOrtho rlOrtho
+#define bt3rlPs2xEmitVertex rlPs2xEmitVertex
 #define bt3rlScalef rlScalef
 #define bt3rlScissor rlScissor
 #define bt3rlSetBlendFactors rlSetBlendFactors

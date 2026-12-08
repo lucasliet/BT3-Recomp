@@ -412,6 +412,15 @@ typedef struct rlDrawCall {
     //Matrix modelview;         // Modelview matrix for this draw -> Using RLGL.modelview by default
 } rlDrawCall;
 
+typedef struct rlPs2xVertex {
+    float x, y, z;
+    float u, v;
+    float normalX, normalY, normalZ;
+    unsigned char r, g, b, a;
+    bool rawNormal;
+    bool depthOn;
+} rlPs2xVertex;
+
 // rlRenderBatch type
 typedef struct rlRenderBatch {
     int bufferCount;            // Number of vertex buffers (multi-buffering support)
@@ -627,6 +636,7 @@ RLAPI void rlNormalRaw3f(float x, float y, float z);    // [ps2x] Same slot, sto
 RLAPI void rlColor4ub(unsigned char r, unsigned char g, unsigned char b, unsigned char a); // Define one vertex (color) - 4 byte
 RLAPI void rlColor3f(float x, float y, float z);        // Define one vertex (color) - 3 float
 RLAPI void rlColor4f(float x, float y, float z, float w); // Define one vertex (color) - 4 float
+RLAPI void rlPs2xEmitVertex(const rlPs2xVertex *vertex); // [ps2x] Emit all attributes with one cross-library call
 
 //------------------------------------------------------------------------------------
 // Functions Declaration - OpenGL style functions (common to 1.1, 3.3+, ES2)
@@ -1640,6 +1650,18 @@ void rlColor4f(float r, float g, float b, float a)
 void rlColor3f(float x, float y, float z)
 {
     rlColor4ub((unsigned char)(x*255), (unsigned char)(y*255), (unsigned char)(z*255), 255);
+}
+
+/* [ps2x] Keep the ordinary setters as the only implementation of vertex semantics; compiling the whole
+   sequence here lets the compiler inline them instead of paying four calls from the renderer per vertex. */
+void rlPs2xEmitVertex(const rlPs2xVertex *vertex)
+{
+    rlColor4ub(vertex->r, vertex->g, vertex->b, vertex->a);
+    rlTexCoord2f(vertex->u, vertex->v);
+    if (vertex->rawNormal) rlNormalRaw3f(vertex->normalX, vertex->normalY, vertex->normalZ);
+    else rlNormal3f(vertex->normalX, vertex->normalY, vertex->normalZ);
+    if (vertex->depthOn) rlVertex3f(vertex->x, vertex->y, vertex->z);
+    else rlVertex2f(vertex->x, vertex->y);
 }
 
 #endif

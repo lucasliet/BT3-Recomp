@@ -10552,7 +10552,11 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
     const bool hoistOk = s_glHoist && !groundShadowOn();
     bool hoistAll = false;
     size_t celSkip = 0;          // [celfuse] 1 when this command also drew the next one
+#if defined(PS2X_USE_GSRL)
+    const bool celUsable = false;
+#else
     const bool celUsable = celFuseOn() && hoistOk && g_locCel >= 0 && !ps2x::gfx::GsGlActive();
+#endif
     for (size_t ci = ciStart; ci < ciEnd;
          (!hoistAll && ti + 1u < (size_t)DC[ci].triCount) ? (void)++ti : (void)(ti = 0, ci += 1u + celSkip))
     {
@@ -18870,9 +18874,52 @@ if (done.size() < 14 && !done.count(c.texKey))
             static const int s_ssuv = [](){ const char *v = std::getenv("PS2X_SSUV"); return v && v[0] ? std::atoi(v) : -1; }();
             static const bool s_fbouv2 = [](){ const char *v = std::getenv("PS2X_FBOUV"); return v && v[0] && v[0] != '0'; }();
             const bool diagEmit = s_uvGrid || s_rampU >= 0.0f || s_ssuv >= 0;
+#if defined(PS2X_USE_GSRL)
+            const bool packedEmit = false;
+#else
+            const bool packedEmit = !gsgl && !diagEmit && !(fromFbo && s_atlas && srcSlot) && g_dbgDecalCmd != &c;
+#endif
             for (int k = 0; k < 4; ++k)
             {
                 const int i = quad[k];
+                if (packedEmit)
+                {
+                    const Vtx &source = TV[i];
+                    float u = source.u, v = source.v;
+                    const float q = source.q;
+                    if ((q != 1.0f || s_fbouv2 || g_curDecalCmd == &c) && fromFbo && c.srcTexW > 0 && c.srcTexH > 0
+                        && tex.width > 0 && tex.height > 0 && (tex.width != c.srcTexW || tex.height != c.srcTexH))
+                    {
+                        u *= (float)c.srcTexW / (float)tex.width;
+                        v *= (float)c.srcTexH / (float)tex.height;
+                    }
+
+                    rlPs2xVertex packed{};
+                    packed.x = source.x + offX;
+                    packed.y = source.y + offY;
+                    packed.z = -source.z;
+                    packed.u = u;
+                    packed.v = (q != 1.0f) ? (vflip ? q - v : v) : (vflip ? 1.0f - v : v);
+                    packed.normalX = q;
+                    packed.normalY = 0.0f;
+                    packed.normalZ = 1.0f;
+                    packed.r = s_triWhite ? 255 : source.r;
+                    packed.g = s_triWhite ? 255 : source.g;
+                    packed.b = s_triWhite ? 255 : source.b;
+                    packed.a = s_triWhite ? 255 : source.a;
+                    packed.rawNormal = celShade != nullptr;
+                    packed.depthOn = depthOn;
+                    if (celShade)
+                    {
+                        const Vtx &shade = cmdTriangle(*celShade, et)[i];
+                        const bool bias = triHalfOn() && celShade->bilinear && celShade->srcTexW > 0 && celShade->srcTexH > 0;
+                        packed.normalX = kCelNormalTag;
+                        packed.normalY = shade.u - (bias ? 0.5f / celShade->srcTexW : 0.0f);
+                        packed.normalZ = shade.v - (bias ? 0.5f / celShade->srcTexH : 0.0f);
+                    }
+                    bt3rlPs2xEmitVertex(&packed);
+                    continue;
+                }
                 if (s_triWhite) EMIT_C(255, 255, 255, 255);
                 else EMIT_C(TV[i].r, TV[i].g, TV[i].b, TV[i].a);
                 // PS2X_TRIUVGRID: force screen-derived UVs. If textures appear smeared across the
