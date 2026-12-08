@@ -5611,7 +5611,18 @@ int GsGpuRenderer::batchWhy(const DrawCmd &c)
     if (!(c.destPsm == 0u || c.destPsm == 1u)) return 5;
     if (c.fst != 0u) return 6;              // FST=1 is the 2D/HUD class: [wshudsplit] + the layout map
     if (c.srcPsm == 27u) return 7;          // PSMT8H: recordSpriteGPU publishes its CLUT once per draw
-    if (c.srcTbp0 == 10752u && c.srcPsm == 1u) return 8;   // shadow-decal tiles: g_curDecalCmd is per-command
+    // [batchdecal] DEFAULT ON: the shadow-decal tiles are the pieces of one subdivided draw, the
+    // batch's exact shape; they ran per command only for g_curDecalCmd, which the hoisted body sets
+    // once per batch. 31 replayed fight frames are byte-identical with them batched. PS2X_BATCHDECAL=0
+    // restores per-command decals, as do the diagnostics that read the pieces one by one (INTERP
+    // lerps a command's first triangle only).
+    static const bool s_batchDecal = [](){
+        const char *v = std::getenv("PS2X_BATCHDECAL");
+        if (v && v[0] == '0') return false;
+        for (const char *n : {"PS2X_INTERP", "PS2X_DECALRECT", "PS2X_DECALDUMP", "PS2X_F336CENSUS", "PS2X_HUDPROBE"})
+        { const char *e = std::getenv(n); if (e && e[0]) return false; }
+        return true; }();
+    if (!s_batchDecal && c.srcTbp0 == 10752u && c.srcPsm == 1u) return 8;   // shadow-decal tiles: g_curDecalCmd is per-command
     if (c.texKey != 0 && (c.srcTbp0 / 32u) == c.destFbp) return 9;   // self-feedback: srcRendered flips per draw
     if (c.texKey == 0 && c.blendMode == 0x52) return 10;   // the outline darkener (a live toggle rewrites it)
     return 0;

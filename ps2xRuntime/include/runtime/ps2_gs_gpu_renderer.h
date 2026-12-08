@@ -139,7 +139,8 @@ public:
         // other field describes all of them. triCount == 1 (and triMore == nullptr) is the
         // ordinary one-triangle command, so nothing that walks a list of these changes shape.
         // Only the classes batchEligible() admits are ever batched -- see it for what is excluded
-        // and why (HUD splits, alias passes, decals, self-feedback reads, the outline darkener).
+        // and why (HUD splits, alias passes, the shadow decals under PS2X_BATCHDECAL=0,
+        // self-feedback reads, the outline darkener).
         uint32_t triCount = 1;
         // [wsflatz] Some triangle of a batched command has its three z at 0.0f, the one geometry fact the
         // replay's HUD squeeze gate needs: recorded with the batch, so the replay does not walk the vertices.

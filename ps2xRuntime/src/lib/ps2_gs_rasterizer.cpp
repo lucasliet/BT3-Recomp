@@ -4837,7 +4837,8 @@ bool GSRasterizer::recordSpriteGPU(RecInput &in)
     //     in between, on this thread or any other;
     //   - batchEligible() (checked when the head was pushed) excludes the classes whose state
     //     comes from anywhere else: depth-only companions, alias passes, PSMT8H CLUT publishers,
-    //     self-feedback reads, HUD/FST=1 draws, decals.
+    //     self-feedback reads, HUD/FST=1 draws, decals unless [batchdecal] is on (their
+    //     pieces come from one subdivided draw, so the state is the head's).
     // A build-phase template that COPIED a saved command was tried before and lost (a ~330 B copy
     // costs what the field fill costs, ledger item 40); this one copies nothing.
     static thread_local GsGpuRenderer::DrawCmd s_bcmd;
