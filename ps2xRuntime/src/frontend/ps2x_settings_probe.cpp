@@ -178,9 +178,10 @@ int main()
         // over a user's file just by saving once.
         const std::string gone = (std::filesystem::path(dir) / "nada.toml").string();
         ps2x_settings::Settings untouched;
+        const int initialWidth = untouched.feWidth;
         check(!ps2x_settings::loadFromFile(untouched, gone), "loadFromFile() fails when there is no file");
         check(!std::filesystem::exists(gone), "loadFromFile() does not create the file");
-        check(untouched.feWidth == 800 && untouched.musicMuted == false, "and leaves the struct intact");
+        check(untouched.feWidth == initialWidth && untouched.musicMuted == false, "and leaves the struct intact");
     }
 
     std::printf("[6] an env override is not persisted in the file\n");
