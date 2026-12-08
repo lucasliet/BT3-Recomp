@@ -160,7 +160,7 @@ static bool gaExecAliasPass(const GsGpuRenderer::DrawCmd &c);   // [gpualias] mo
 // [wshudmap] live HUD-layout state (overlay-driven; -1 = fall back to the env config)
 std::atomic<int> g_wsHudLayout{-1};
 std::atomic<int> g_wsHudOffLQ{0}, g_wsHudOffCQ{0}, g_wsHudOffRQ{0};   // custom offsets x16
-static bool gaBuildReviewTex(const bt3Texture2D &src, int srcH, int ta0, int ta1, int aem);   // [gpualias] mode 4: CT16 re-view + decode-exact TEXA alpha, per serving class
+static bool gaBuildReviewTex(const bt3Texture2D &src, int srcH, int ta0, int ta1, int aem, int view);   // [gpualias] mode 4: CT16 re-view + decode-exact TEXA alpha, per serving class, into view texture `view`
 static bool g_gaViewReady = false;   // [gpualias] the view texture holds chain output
 static int g_gaCur = 0;              // [gpualias] ping-pong index
 extern "C" void glUseProgram(unsigned int program);
@@ -189,6 +189,13 @@ bool ps2xForceBilinear()
 }
 void ps2xSetForceBilinear(bool v) { g_forceBilinear.store(v ? 1 : 0, std::memory_order_relaxed); ps2x_pgs::setForceBilinear(v); /* [pgs] same knob on the backend */ }
 static bt3RenderTexture2D g_gaViewTex[2];         // [gpualias] ping-pong CT16 view of the chain output
+// [gpualias] A re-view is reused while page 336 keeps its content and the TEXA signature is the same:
+// one build per chain output and consumer class, instead of one per serve. g_revGen is bumped by every
+// replayed command that can write the page, so a slot stays valid only until the next such command.
+struct GaViewSlot { unsigned sig = 0u; uint64_t gen = 0u, epoch = 0u; unsigned srcId = 0u; int srcH = 0; bool valid = false; };
+static GaViewSlot g_gaViewSlot[2];
+static uint64_t g_revGen = 1u;
+static uint64_t g_fboEpoch = 0u;   // [gpualias] bumped whenever a page's FBO is unloaded or recreated (GL reuses texture names)
 uint32_t g_gaClutData[256];                    // [gpualias] SW-chain palette snapshot (guest writes)
 std::atomic<unsigned> g_gaClutSeq{0};
 static unsigned long g_gaExecCount = 0;       // [gpualias] chain passes executed (staleness tracking)
@@ -1178,7 +1185,7 @@ namespace
                 if (hit && cf == fbp && cw && ch)
                 { w = (int)cw; h = (int)ch;
                   if (f.rt.texture.id != 0 && (f.w != (int)cw || f.h != (int)ch))
-                  { ps2xForgetRtTexId(f.rt.texture.id); ps2x::gfx::GsRtUnload(f.rt); f.rt = bt3RenderTexture2D{}; f.w = f.h = 0; }
+                  { ++g_fboEpoch; ps2xForgetRtTexId(f.rt.texture.id); ps2x::gfx::GsRtUnload(f.rt); f.rt = bt3RenderTexture2D{}; f.w = f.h = 0; }
                   if (f.rt.texture.id != 0) return f; }
             }
         }
@@ -1198,6 +1205,7 @@ namespace
         }
         if (f.w != w || f.h != h || f.rt.texture.id == 0)
         {
+            ++g_fboEpoch;
             if (f.rt.texture.id != 0) { g_rsTexScale.erase(f.rt.texture.id); g_texAlphaFix.erase(f.rt.texture.id); ps2xForgetRtTexId(f.rt.texture.id); ps2x::gfx::GsRtUnload(f.rt); }
             const int rsA = rsScaledFbp(fbp) ? rsN() : 1;
             const int wA = w * rsA, hA = h * rsA;
@@ -5960,6 +5968,7 @@ static bool gaExecAliasPass(const GsGpuRenderer::DrawCmd &c)
     ps2x::gfx::GsRtEnd();
     glDepthMask(1); glEnable(0x0B71u); glEnable(0x0C11u);   // restore loop expectations
     g_gaCur = dst; g_gaViewReady = true; ++g_gaExecCount;
+    g_gaViewSlot[0].valid = g_gaViewSlot[1].valid = false;   // [gpualias] the executor rewrote a view texture
     {   // PS2X_GPUALIAS_DUMPSTAGE=1: export the view at each stage boundary, once per stage kind
         static const bool s_ds = [](){ const char *v = std::getenv("PS2X_GPUALIAS_DUMPSTAGE"); return v && v[0] && v[0] != '0'; }();
         static int lastStage = -1; static bool done[4] = {false,false,false,false};
@@ -6070,7 +6079,7 @@ static bool gaExecShaderInit()
 // texture. Control's consumers decode VRAM = flush(FBO)-reinterpreted-as-CT16; this shader is
 // that reinterpretation done GPU-side, so serving it is control-equivalent BY CONSTRUCTION
 // while the barrier/flush/decode round-trip is skipped. Reuses the alias shader (uStage 9).
-static bool gaBuildReviewTex(const bt3Texture2D &src, int srcH, int ta0, int ta1, int aem)
+static bool gaBuildReviewTex(const bt3Texture2D &src, int srcH, int ta0, int ta1, int aem, int view)
 {
     // RAW-GL pass: the raylib bt3BeginTextureMode/bt3BeginShaderMode version mutated rlgl's cached
     // state (matrices, blend, current shader) 96x/frame mid-loop, and the neighboring draws --
@@ -6144,7 +6153,7 @@ static bool gaBuildReviewTex(const bt3Texture2D &src, int srcH, int ta0, int ta1
     static unsigned int myVao = 0;
     if (myVao == 0) glGenVertexArrays(1, &myVao);
     // ---- the pass ----
-    const int dst = 1 - g_gaCur;
+    const int dst = view;
     glBindFramebuffer(0x8D40u /*GL_FRAMEBUFFER*/, g_gaViewTex[dst].id);
     glViewport(0, 0, 512, 448);
     glDisable(0x0BE2u); glDisable(0x0B71u); glDisable(0x0C11u); glDisable(0x0B44u /*GL_CULL_FACE*/);
@@ -10613,6 +10622,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
         celSkip = 0;
         const uint32_t nTri = DC[ci].triCount;
         if (ti == 0u) gsSwitch(gsClassOf(DC[ci]));   // [gpusplit]
+        if (ti == 0u && (DC[ci].destFbp == 336u || DC[ci].isTransfer || DC[ci].isVramBlit || DC[ci].isDecode)) ++g_revGen;   // [gpualias] the page-336 re-view cache
         if (ti == 0u) loopSplitMark(loopSplitClassOf(DC[ci]));   // [loopsplit]
         if (ti == 0u)
         {   // [hudtrace] stage 0: a HUD-class command entered the loop body
@@ -14231,21 +14241,55 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
                 c.texaTa1 == 0u && c.texaAem &&
                 (c.dx1 - c.dx0) <= 33.0f && (c.destFbp == 0u || c.destFbp == 112u))
             {
-                // Rebuild the re-view at EVERY serve: a per-generation cache captured pre-chain
-                // FBO snapshots for the frame's earliest readers (ghost after-images of the
-                // previous pose). 96 fullscreen 512x448 passes/frame is GPU-trivial.
+                // [uitoggles] outline OFF: the composite is dropped below, so its re-view is not built.
+                // The test used to come after the build, which spent ~50 raw passes per frame for nothing.
+                if (!GsGpuRenderer::outlineEnabled()) { PS2X_GATE_HIT(); continue; }
+                // Rebuild the re-view only when page 336 changed or the TEXA signature differs: a
+                // per-GENERATION cache captured pre-chain FBO snapshots for the frame's earliest
+                // readers (ghost after-images of the previous pose), so the slot tracks the page.
                 auto fit336 = g_fbos.find(336u);
                 const bool have336 = fit336 != g_fbos.end() && fit336->second.rt.texture.id != 0;
-                bool built = false;
-                if (have336 && gaBuildReviewTex(fit336->second.rt.texture, fit336->second.h,
-                                                (int)c.texaTa0, (int)c.texaTa1, c.texaAem ? 1 : 0))
+                const unsigned revSig = (unsigned)c.texaTa0 | ((unsigned)c.texaTa1 << 8) | ((unsigned)(c.texaAem ? 1 : 0) << 16);
+                static const bool s_revCache = [](){ const char *v = std::getenv("PS2X_GAREVIEWCACHE"); return !(v && v[0] == '0'); }();
+                GaViewSlot *revSlot = nullptr; bool built = false, rebuilt = false; int revView = 0;
+                if (have336)
                 {
-                    built = true;   // raw builder: full GL state save/restore, no rlgl cache impact
+                    int freeSlot = -1;
+                    for (int i = 0; i < 2; ++i)
+                    {
+                        if (!revSlot && g_gaViewSlot[i].valid && g_gaViewSlot[i].sig == revSig) revSlot = &g_gaViewSlot[i];
+                        else if (freeSlot < 0 && !g_gaViewSlot[i].valid) freeSlot = i;
+                    }
+                    if (!revSlot) revSlot = &g_gaViewSlot[freeSlot >= 0 ? freeSlot : (g_gaViewSlot[0].gen < g_gaViewSlot[1].gen ? 0 : 1)];
+                    revView = (int)(revSlot - g_gaViewSlot);
+                    const bool cacheable = s_revCache && revSlot->valid && revSlot->gen == g_revGen && revSlot->epoch == g_fboEpoch
+                                           && revSlot->srcId == fit336->second.rt.texture.id && revSlot->srcH == fit336->second.h;
+                    if (cacheable)
+                        built = true;
+                    else
+                    {
+                        revSlot->valid = false;
+                        built = rebuilt = gaBuildReviewTex(fit336->second.rt.texture, fit336->second.h,
+                                                           (int)c.texaTa0, (int)c.texaTa1, c.texaAem ? 1 : 0, revView);
+                        if (built)
+                        { revSlot->sig = revSig; revSlot->gen = g_revGen; revSlot->epoch = g_fboEpoch; revSlot->srcId = fit336->second.rt.texture.id; revSlot->srcH = fit336->second.h; revSlot->valid = true; }
+                    }
                 }
-                if (!built || g_gaViewTex[g_gaCur].texture.id == 0)
+                {   // once a second under PS2X_RAGSTAT=1: serves of the re-view and how many rebuilt it
+                    static unsigned long serves = 0ul, builds = 0ul;
+                    ++serves; builds += rebuilt ? 1ul : 0ul;
+                    static const bool s_rs = [](){ const char *v = std::getenv("PS2X_RAGSTAT"); return v && v[0] && v[0] != '0'; }();
+                    if (s_rs)
+                    {
+                        static auto last = std::chrono::steady_clock::now();
+                        const auto now = std::chrono::steady_clock::now();
+                        if (std::chrono::duration<double>(now - last).count() >= 1.0)
+                        { last = now; std::fprintf(stderr, "[gareview] serves=%lu builds=%lu\n", serves, builds); serves = builds = 0ul; }
+                    }
+                }
+                if (!built || g_gaViewTex[revView].texture.id == 0)
                     goto gaNoFlip;   // could not build: fall back to the normal path
-                if (!GsGpuRenderer::outlineEnabled()) { PS2X_GATE_HIT(); continue; }   // [uitoggles] outline OFF: drop the ink composite
-                tex = g_gaViewTex[g_gaCur].texture; vflip = false; fromFbo = false; gaServed = true;   // decoded-path TEXA (baked); gaServed guards the overrides below
+                tex = g_gaViewTex[revView].texture; vflip = false; fromFbo = false; gaServed = true;   // decoded-path TEXA (baked); gaServed guards the overrides below
                 { static int n2s = 0; if (++n2s == 300) std::fprintf(stderr, "[gpualias] serve check: tex.id=%u (views %u/%u)\n", tex.id, g_gaViewTex[0].texture.id, g_gaViewTex[1].texture.id); }
                 static unsigned long n = 0;
                 {   // PS2X_GPUALIAS_DUMP=1: export the view + the f224 source once, for offline content checks
@@ -14255,7 +14299,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
                     {
                         dumped = true;
                         flushBatch(__LINE__);
-                        ps2xGfxDumpTexPng(g_gaViewTex[g_gaCur].texture, "/home/z3/Desktop/bt3/work/ga_view.png");
+                        ps2xGfxDumpTexPng(g_gaViewTex[revView].texture, "/home/z3/Desktop/bt3/work/ga_view.png");
                         auto sit2 = g_fbos.find(224u);
                         if (sit2 != g_fbos.end() && sit2->second.rt.texture.id != 0)
                         { ps2xGfxDumpTexPng(sit2->second.rt.texture, "/home/z3/Desktop/bt3/work/ga_f224.png"); }
