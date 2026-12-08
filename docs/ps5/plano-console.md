@@ -300,7 +300,9 @@ desenho.
   (`PS2X_DATEBIN_WRITE=0` restaura). No replay, 30 de 31 quadros são idênticos ao `PS2X_DATEBIN_WRITE=0`
   (só o quadro 81 varia); na luta do Linux (`PS2X_LOOPSPLIT=1 PS2X_RAGSTAT=1`), snapshots caem de
   ~3.170/s para 610/s (`nk=0`, -81%), flushes de `hud2d` caem de 10.491/s para 2.677/s e flushes totais
-  caem de 324 para 181 por quadro (-44%). Medida no console pendente.
+  caem de 324 para 181 por quadro (-44%). Com contorno ligado e com `PS2X_RENDERSCALE=1`, a
+  comparação entre `PS2X_DATEBIN_WRITE=0` e o default também dá zero quadros diferentes. Medida no
+  console pendente.
 - **CLUT da unidade 8 cacheada e coalescência de estado (`8c12d53`):** cada draw indexado de render target
   religava a CLUT e reescrevia `uPal` com um flush próprio (~1.000/s na luta do Linux). Agora o id da
   paleta e o programa são cacheados (`PS2X_PALCACHE=0` restaura; diagnósticos `[idxpal]` exigem
