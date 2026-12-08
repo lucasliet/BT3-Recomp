@@ -84,6 +84,11 @@ O que se aprendeu sobre a plataforma:
   renomeie.
 - **FTP:** o servidor devolve o `eboot.bin` já como ELF, então o tamanho e o hash diferem do arquivo
   local. Para conferir um envio, procure no arquivo baixado uma string do código novo.
+- **`dlsym` não vê o GL do title.** O `eboot.bin` liga o GL estaticamente e não exporta símbolo
+  dinâmico algum, então `dlsym(RTLD_DEFAULT, ...)` devolve nulo para qualquer função da própria build.
+  Um fallback silencioso atrás de uma consulta dessas roda sempre no console (`84ed491` corrigiu o
+  caso da barreira de textura). Chame direto o que a bridge exporta, com a declaração em escopo de
+  arquivo.
 - **Arte:** o urso de fundo e o som eram do boilerplate (`pic0.dds`, `pic1.dds`, `snd0.at9`). O
   staging agora os remove quando o title não traz arte própria.
 
@@ -101,8 +106,10 @@ O title boota, passa dos menus e entra em luta com DualSense e áudio. O que os 
   `PS2X_CELFUSE=0` desliga.
 - **Faixa de alfa do HUD** (`b35ea0c`): 10 flushes por ajuste viraram 3; o HUD caiu de ~15 mil para
   ~5 mil flushes/s.
-- **Medir:** `PS2X_RAGSTAT=1`, `PS2X_LOOPSPLIT=1` (custo do laço por classe de comando) e
-  `PS2X_FLUSHCENSUS=1` (linha de origem de cada flush) no `ps2x_env.txt` da pasta do title.
+- **Medir:** `PS2X_RAGSTAT=1`, `PS2X_LOOPSPLIT=1` (custo do laço por classe de comando, com os três sítios
+  de flush mais comuns de cada classe) e `PS2X_FLUSHCENSUS=1` (linha de origem de cada flush) no
+  `ps2x_env.txt` da pasta do title. `scripts/ps5/loopsplit-report.py <log> <fonte do renderer>` resume
+  uma luta; os sítios são números de linha, então passe a fonte do commit com que o title foi montado.
 - **Perfil por thread** (`4975eac`): `PS2X_SAMP=1` e `PS2X_SAMP_FILE=/app0/logs/samp.txt` no
   `ps2x_env.txt`. O amostrador grava, a cada 2500 amostras, os contadores de programa da thread de
   renderização (`samp.txt.1`) e das threads que rodam o jogo, como endereços relativos à base da imagem.
@@ -216,6 +223,7 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 
 - [x] Driver em modo de produção; fusão do cel shading; faixa do HUD.
 - [ ] 60 fps na luta: lógica a 52–56 fps depois de tirar a espera da consulta de GPU; falta tirar ~3 ms por quadro da thread de renderização (ver abaixo).
+- [ ] Medir no console a barreira de textura direta (`84ed491`) e o lote das decals (`a54353f`).
 - [x] Cenário borrado no PS5: era o desfoque de profundidade ligado por padrão sem `settings.toml`.
 - [x] Alocador de blocos pequenos na frente do `app_heap.c` do ps5-opengl.
 - [ ] Travada intermitente no boot: a fila de leituras do disco para (`0x26B900` consultando o estado).
@@ -247,6 +255,11 @@ Para 60 fps faltam ~3 ms por quadro na thread de renderização (16,5 ms por cha
 em 10–12 ms por quadro. O perfil do Linux, sem capturas de tela, mostra essa thread assim: metade no próprio
 laço de comandos, um quinto na emissão de vértices, um décimo no envio de cada lote e o resto em tabelas.
 
+No console, porém, 75% das amostras dessa thread caem em código de kernel. Até `84ed491` cada barreira de
+textura era um `glFinish()` ali, milhares por segundo; se a nova build não trouxer a luta para perto de 60
+fps, o próximo ponto são as leituras de barreira (`flushPageToVram`), que esperam a GPU a cada quadro por
+desenho.
+
 ### Otimizações medidas em 2026-12-08
 
 - **Escrita direta no anel (`24909ae`):** no Linux, os flushes caíram de 149,06 para 6,85 ms/s nos 38
@@ -260,8 +273,40 @@ laço de comandos, um quinto na emissão de vértices, um décimo no envio de ca
   os offsets de X reutilizados. Passam 45 casos com ASan/UBSan e as suítes de staging/depth. No console, o
   prólogo medido caiu de 3,61 para 2,42 ms por quadro; a cena seguinte era mais pesada, então o FPS dessa
   comparação não isola o ganho.
+- **Peças da sombra-decal em lotes (`a54353f`):** as peças da subdivisão passam a entrar no batching
+  comum, ligado por padrão (`PS2X_BATCHDECAL=0` restaura). Sete replays da mesma luta, quatro com o lote
+  e três sem, dão pixels idênticos fora um pixel do quadro 81, que varia entre execuções nas duas formas.
+  No replay o record cai de 18,9 para 18,3 ms por quadro. Na luta do Linux com `PS2X_LOOPSPLIT=1`, a
+  classe das decals sai de ~60 ms/s (22% do laço) para 3,5 ms/s, e `cmds/s` cai de 216–334 mil para
+  168–173 mil entre execuções de cenas diferentes. Medida no console pendente.
+- **TEXA (`3eafdd5`):** `uTexa.xyz` só é lido nos modos 1 e 2; nos demais, uma mudança de TEXA forçava um
+  flush sem efeito. O sítio de TEXA era 30% dos flushes de `geomRun` e 13% dos de `composite` no Linux e
+  sai do topo. Replay idêntico.
+- **Barreira de textura no PS5 (`84ed491`):** `ps2xTextureBarrier()` resolvia `glTextureBarrier` por
+  `dlsym` e caía em `glFinish()` no console (ver `dlsym` acima). Cada barreira era uma espera da GPU, e
+  só o construtor da revisão CT16 (`PS2X_GPUALIAS=4`, default) faz cerca de 96 por quadro. Agora chama
+  `glTextureBarrierNV` direto, que no driver do PS5 apenas envia o lote pendente. É a explicação
+  provável para 75% das amostras da thread de renderização do console caírem em código de kernel. A
+  medida no console fica pendente; `PS2X_TEXBARRIER_DIRECT=0` restaura a consulta para um A/B.
+- **Cache de hot-call do dispatcher, de 512 para 4096 entradas:** guest de 6,37 para 6,20 ms, dentro da
+  variação entre execuções da baseline (6,20 a 6,37 ms). Descartada.
 - Desligar sampler, censos e frameprof não mudou o FPS de forma relevante. Não há correção escondida em
   `settings.toml` nem em `ps2x_env.txt`; escala 3, 60 fps e volumes são defaults compilados no PS5.
+
+O cruzamento de classe por sítio de flush numa luta do Linux (40 s, depois das mudanças acima):
+
+| Classe | Laço | Flushes | Sítios |
+|---|---|---|---|
+| `geomRun` | 58% | 26% | blend, alpha test |
+| `composite` | 17% | 5% | passagem crua da revisão CT16 (69%), blend |
+| `effectTri` | 10% | 1% | blend |
+| `decal` | 6% | 1% | `endMode`, blend |
+| `effectSpr` | 5% | 12% | blend, `endMode`, paleta |
+| `hud2d` | 3% | 53% | `[datebin]` (63%), blend |
+
+Dois limites da leitura. Um flush sem vértices pendentes não chega ao driver. E o `[datebin]` faz três
+submissões reais por snapshot, mais uma vazia, então trocar os três flushes explícitos por dois não
+ganharia nada no console; o que custa ali é o número de snapshots (cerca de 53 por quadro).
 
 O travamento intermitente do loading continua sem causa estabelecida. A caixa `savedata/notify.request`
 aceita `threads` desde `4837653`; numa ocorrência, deixar o title aberto e gravar esse pedido registra as
