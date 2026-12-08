@@ -1626,6 +1626,7 @@ namespace
         g_curAlphaFix = want;
     }
     int g_locPal = -1;                  // 256x1 CLUT sampler for indexed RT reads
+    unsigned g_curPalTexId = 0u, g_curPalShaderId = 0u;   // unit-8 CLUT binding + uPal uniform cache
     int g_locIdxMode = -1;              // >0.5: index comes from the FBO alpha
     int g_locFba = -1;                  // GS FBA: force bit 7 of the STORED alpha
     int g_locIdxScale = -1;             // alpha -> GS index scale (128)
@@ -5361,7 +5362,7 @@ static bt3Texture2D palTextureFor(uint64_t key)
     gsUnloadImage(im);
     bt3SetTextureFilter(t, TEXTURE_FILTER_POINT);   // a LUT must never interpolate between entries
     bt3rlTextureParameters(t.id, BT3RL_TEXTURE_WRAP_S, BT3RL_TEXTURE_WRAP_CLAMP);
-    if (s_cache.size() > 256) s_cache.clear();
+    if (s_cache.size() > 256) { s_cache.clear(); g_curPalTexId = 0u; }
     s_cache[key] = t;
     return t;
 }
@@ -7745,6 +7746,7 @@ void GsGpuRenderer::ensureGl(int w, int h)
                                  return (v && v[0] && v[0] != '0') ? 1.0f : 0.0f; }();
           if (l2 >= 0) bt3SetShaderValue(g_shader, l2, &v2, BT3_SHADER_UNIFORM_FLOAT); }
         g_locPal  = bt3GetShaderLocation(g_shader, "uPal");
+        g_curPalTexId = 0u; g_curPalShaderId = 0u;
         g_locIdxMode = bt3GetShaderLocation(g_shader, "uIdxMode");
         g_locFba = bt3GetShaderLocation(g_shader, "uFba");
         g_locIdxScale = bt3GetShaderLocation(g_shader, "uIdxScale");
@@ -10215,7 +10217,7 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
         }
         if (atst == curAtst && (atst < 0.0f || aref == curAref))
             return;
-        flushBatch(__LINE__); // flush verts queued under the previous test state
+        if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; }   // [flushcoalesce]
         bt3SetShaderValue(g_shader, g_locAtst, &atst, BT3_SHADER_UNIFORM_FLOAT);
         bt3SetShaderValue(g_shader, g_locAref, &aref, BT3_SHADER_UNIFORM_FLOAT);
         curAtst = atst; curAref = aref;
@@ -15959,7 +15961,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
             const bool keepCt32Alpha = s_fo32 || ps2xGlowFix();   // [glowfix]
             const float want = (fromFbo && !idxRt && !(keepCt32Alpha && ct32src)) ? 1.0f : 0.0f;
             if (want != curFO && g_locFboOne >= 0)
-            { flushBatch(__LINE__); bt3SetShaderValue(g_shader, g_locFboOne, &want, BT3_SHADER_UNIFORM_FLOAT); curFO = want; }
+            { if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; } bt3SetShaderValue(g_shader, g_locFboOne, &want, BT3_SHADER_UNIFORM_FLOAT); curFO = want; }
         }
         {   // PS2X_ADGS=1: our framebuffer alpha stores the GS BYTE, but GL_DST_ALPHA divides it
             // by 255 where the GS divides Ad by 128 -- so EVERY dest-alpha blend runs at 128/255
@@ -15992,7 +15994,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
             const float wantAdgs = destAlphaCoef ? (float)GsGpuRenderer::inkStrengthPct() * 0.01f : 1.0f;
             if (wantAdgs != curAdgs && g_locSubScale >= 0)
             {
-                flushBatch(__LINE__);
+                if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; }
                 bt3SetShaderValue(g_shader, g_locSubScale, &wantAdgs, BT3_SHADER_UNIFORM_FLOAT);
                 curAdgs = wantAdgs;
             }
@@ -16006,7 +16008,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
               if ((nT % 20000ul) == 0ul)
                   std::fprintf(stderr, "[fba] draws with FBA=1: %lu of %lu\n", nF, nT); }
             if (want != curF && g_locFba >= 0)
-            { flushBatch(__LINE__); bt3SetShaderValue(g_shader, g_locFba, &want, BT3_SHADER_UNIFORM_FLOAT); curF = want; }
+            { if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; } bt3SetShaderValue(g_shader, g_locFba, &want, BT3_SHADER_UNIFORM_FLOAT); curF = want; }
         }
         {   // Index scale follows the SOURCE page's provenance (see g_fbpAlphaIsGsByte).
             // PS2X_IDXSCALE overrides it for A/B; negative still means "bypass the palette".
@@ -16137,13 +16139,16 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
             const float want = idxRt ? 1.0f : 0.0f;
             if (want != g_curIdxMode && g_locIdxMode >= 0)
             {
-                flushBatch(__LINE__);          // the mode changes how texels are read
+                if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; }   // the mode changes how texels are read
                 bt3SetShaderValue(g_shader, g_locIdxMode, &want, BT3_SHADER_UNIFORM_FLOAT);
                 g_curIdxMode = want;
             }
             if (idxRt && g_locPal >= 0)
             {
                 bt3Texture2D pal = palTextureFor(c.srcClutKey);
+                static const bool s_idxPalDiag = [](){ const char *v = std::getenv("PS2X_IDXPAL"); return v && v[0] && v[0] != '0'; }();
+                static const bool s_palCache = [](){ const char *v = std::getenv("PS2X_PALCACHE"); return !(v && v[0] == '0'); }();
+                if (s_idxPalDiag)
                 { static unsigned long ok = 0, bad = 0;
                   if (pal.id) ++ok; else ++bad;
                   if (((ok + bad) % 64ul) == 1ul)
@@ -16167,13 +16172,29 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
                     // bt3SetShaderValueTexture() left uPal at 0 -- and unit 0 is texture0, so the
                     // "palette lookup" was silently re-sampling the SOURCE FBO. Unit 8 is above
                     // the units raylib's batch binds/unbinds (0..4), so the binding survives to
-                    // the draw.
+                    // the draw. Cache the bound palette + uniform per program so strips sharing
+                    // the same CLUT can batch instead of flushing once per strip. PS2X_PALCACHE=0
+                    // restores per-draw rebinding.
                     static const int kPalUnit = 8;
-                    flushBatch(__LINE__);
-                    glActiveTexture(0x84C0u + kPalUnit);   // GL_TEXTURE0 + 8
-                    glBindTexture(0x0DE1u, pal.id);
-                    glActiveTexture(0x84C0u);              // leave unit 0 current for everything else
-                    bt3SetShaderValue(g_shader, g_locPal, &kPalUnit, BT3_SHADER_UNIFORM_INT);
+                    const bool needTex = !s_palCache || pal.id != g_curPalTexId;
+                    const bool needUni = !s_palCache || g_shader.id != g_curPalShaderId;
+                    if (needTex || needUni)
+                    {
+                        if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; }
+                        if (needTex)
+                        {
+                            glActiveTexture(0x84C0u + kPalUnit);   // GL_TEXTURE0 + 8
+                            glBindTexture(0x0DE1u, pal.id);
+                            glActiveTexture(0x84C0u);              // leave unit 0 current for everything else
+                            g_curPalTexId = pal.id;
+                        }
+                        if (needUni)
+                        {
+                            bt3SetShaderValue(g_shader, g_locPal, &kPalUnit, BT3_SHADER_UNIFORM_INT);
+                            g_curPalShaderId = g_shader.id;
+                        }
+                    }
+                    if (s_idxPalDiag)
                     {   // Read back AFTER the set -- reading before reports the previous draw's
                         // value and made the fix look like it had not applied.
                         static int shown = 0;
@@ -16191,7 +16212,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
                 }
                 else if (g_locIdxMode >= 0 && g_curIdxMode != 0.0f)
                 {   // no palette published yet -> do not sample garbage, fall back to normal
-                    float z = 0.0f; flushBatch(__LINE__);
+                    float z = 0.0f; if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; }
                     bt3SetShaderValue(g_shader, g_locIdxMode, &z, BT3_SHADER_UNIFORM_FLOAT); g_curIdxMode = 0.0f;
                 }
             }
@@ -16217,7 +16238,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
             const uint8_t wantA = fromFbo ? 1u : c.tcc;
             if (s_swzState.get(tex.id) != (int)wantA)
             {
-                flushBatch(__LINE__);
+                if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; }
                 glBindTexture(0x0DE1 /*GL_TEXTURE_2D*/, tex.id);
                 glTexParameteri(0x0DE1, 0x8E45 /*GL_TEXTURE_SWIZZLE_A*/, wantA ? 0x1906 /*GL_ALPHA*/ : 1 /*GL_ONE*/);
                 glBindTexture(0x0DE1, 0);
@@ -16756,7 +16777,7 @@ done.insert(c.texKey);
                         static float curPQ = -1.0f;
                         const float want = (c.isTriangle && c.tri[0].q != 1.0f) ? 1.0f : 0.0f;
                         if (g_locPerspQ >= 0 && want != curPQ)
-                        { flushBatch(__LINE__); bt3SetShaderValue(g_shader, g_locPerspQ, &want, BT3_SHADER_UNIFORM_FLOAT); curPQ = want; }
+                        { if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; } bt3SetShaderValue(g_shader, g_locPerspQ, &want, BT3_SHADER_UNIFORM_FLOAT); curPQ = want; }
                     }
                     {   // [bilin] PS2X_BILINDBG=1: is the GS MMAG=1 bilinear flag actually
                         // reaching the character draws? Console sets MMAG=1 on every scene draw;
@@ -16960,7 +16981,7 @@ if (done.size() < 14 && !done.count(c.texKey))
                     {   static float curZT = -1.0f;
                         const float wantZ = zTexBind ? 1.0f : 0.0f;
                         if (g_locZTex >= 0 && wantZ != curZT)
-                        { flushBatch(__LINE__); bt3SetShaderValue(g_shader, g_locZTex, &wantZ, BT3_SHADER_UNIFORM_FLOAT); curZT = wantZ; }
+                        { if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; } bt3SetShaderValue(g_shader, g_locZTex, &wantZ, BT3_SHADER_UNIFORM_FLOAT); curZT = wantZ; }
                     }
                     {   // [celu] PS2X_CELU=1: histogram the ramp coordinate the cel/outline pass
                         // (tbp 15680, bm 0x62) actually samples. A toon ramp should put most of
@@ -17071,7 +17092,7 @@ if (done.size() < 14 && !done.count(c.texKey))
                     if (g_locTexa >= 0 && (tv[0] != curTexa[0] || tv[1] != curTexa[1] ||
                                            tv[2] != curTexa[2] || tv[3] != curTexa[3]))
                     {
-                        flushBatch(__LINE__); // TEXA changes sampled alpha: flush pending verts
+                        if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; } // TEXA changes sampled alpha: flush pending verts
                         bt3SetShaderValue(g_shader, g_locTexa, tv, BT3_SHADER_UNIFORM_VEC4);
                         curTexa[0] = tv[0]; curTexa[1] = tv[1]; curTexa[2] = tv[2]; curTexa[3] = tv[3];
                     }
