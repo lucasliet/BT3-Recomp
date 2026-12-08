@@ -16925,8 +16925,12 @@ if (done.size() < 14 && !done.count(c.texKey))
                     static const bool s_noAem = [](){ const char *v = std::getenv("PS2X_NOAEM");
                                                       return v && v[0] && v[0] != '0'; }();
                     const bool aemOn = c.texaAem && !(s_noAem && c.srcPsm == 2u);
-                    const float tv[4] = {(float)c.texaTa0 / 128.0f, (float)c.texaTa1 / 128.0f,
-                                         aemOn ? 1.0f : 0.0f, mode};
+                    // uTexa.xyz is sampled in modes 1 and 2 only, so any other mode keeps the pushed
+                    // values: a TEXA register change between two such draws needs no flush.
+                    const bool texaRead = mode == 1.0f || mode == 2.0f;
+                    const float tv[4] = {texaRead ? (float)c.texaTa0 / 128.0f : curTexa[0],
+                                         texaRead ? (float)c.texaTa1 / 128.0f : curTexa[1],
+                                         texaRead ? (aemOn ? 1.0f : 0.0f) : curTexa[2], mode};
                     if (g_locTexa >= 0 && (tv[0] != curTexa[0] || tv[1] != curTexa[1] ||
                                            tv[2] != curTexa[2] || tv[3] != curTexa[3]))
                     {
