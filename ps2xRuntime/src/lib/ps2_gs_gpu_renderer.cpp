@@ -462,8 +462,22 @@ static void *ps2xGlProc(const char *name) { return (void *)wglGetProcAddress(nam
 #include <dlfcn.h>
 static void *ps2xGlProc(const char *name) { return dlsym(RTLD_DEFAULT, name); }
 #endif
+#if defined(__PS5__)
+extern "C" void glTextureBarrierNV(void);
+#endif
 static void ps2xTextureBarrier()
 {
+#if defined(__PS5__)
+    // The title links GL statically and exports no dynamic symbol, so the lookup below cannot see
+    // the bridge's glTextureBarrierNV: on the console every barrier was a glFinish(), a full GPU
+    // wait, about a hundred per frame through the CT16 re-view builder alone. The PS5 driver only
+    // submits the queued draws for this call. PS2X_TEXBARRIER_DIRECT=0 restores the lookup.
+    static const bool s_direct = [](){ const char *v = std::getenv("PS2X_TEXBARRIER_DIRECT");
+        const bool on = !(v && v[0] == '0');
+        std::fprintf(stderr, "[texbarrier] PS5: %s\n", on ? "glTextureBarrierNV called directly" : "symbol lookup (falls back to glFinish when it fails)");
+        return on; }();
+    if (s_direct) { glTextureBarrierNV(); return; }
+#endif
     typedef void (*PFN)(void);
     static PFN p = [](){ void *f = ps2xGlProc("glTextureBarrier"); if (!f) f = ps2xGlProc("glTextureBarrierNV"); return reinterpret_cast<PFN>(f); }();
     if (p) p(); else glFinish();
