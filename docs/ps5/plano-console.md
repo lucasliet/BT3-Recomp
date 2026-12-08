@@ -301,6 +301,12 @@ desenho.
   (só o quadro 81 varia); na luta do Linux (`PS2X_LOOPSPLIT=1 PS2X_RAGSTAT=1`), snapshots caem de
   ~3.170/s para 610/s (`nk=0`, -81%), flushes de `hud2d` caem de 10.491/s para 2.677/s e flushes totais
   caem de 324 para 181 por quadro (-44%). Medida no console pendente.
+- **CLUT da unidade 8 cacheada e coalescência de estado (`8c12d53`):** cada draw indexado de render target
+  religava a CLUT e reescrevia `uPal` com um flush próprio (~1.000/s na luta do Linux). Agora o id da
+  paleta e o programa são cacheados (`PS2X_PALCACHE=0` restaura; diagnósticos `[idxpal]` exigem
+  `PS2X_IDXPAL=1`), e `applyAlphaTest`, `uFboOne`, `uSubScale`, `uFba`, `uIdxMode`, swizzle, `uPerspQ`,
+  `uZTex` e `uTexa` passam pelo `cmdFlushed` do `[flushcoalesce]`. Replay idêntico a `PS2X_PALCACHE=0` e à
+  build anterior; flushes reais de `effectSpr` caem de 2.435/s para 1.561/s e o sítio da paleta sai do topo.
 - **Cache de hot-call do dispatcher, de 512 para 4096 entradas:** guest de 6,37 para 6,20 ms, dentro da
   variação entre execuções da baseline (6,20 a 6,37 ms). Descartada.
 - Desligar sampler, censos e frameprof não mudou o FPS de forma relevante. Não há correção escondida em
