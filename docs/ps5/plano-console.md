@@ -247,6 +247,26 @@ Para 60 fps faltam ~3 ms por quadro na thread de renderização (16,5 ms por cha
 em 10–12 ms por quadro. O perfil do Linux, sem capturas de tela, mostra essa thread assim: metade no próprio
 laço de comandos, um quinto na emissão de vértices, um décimo no envio de cada lote e o resto em tabelas.
 
+### Otimizações medidas em 2026-12-08
+
+- **Escrita direta no anel (`24909ae`):** no Linux, os flushes caíram de 149,06 para 6,85 ms/s nos 38
+  segundos finais. No PS5, a primeira luta capturada foi de 41,2 para 48,3 fps, mas as cenas não são uma
+  comparação pixel-a-pixel controlada.
+- **Textura de cel por draw (`97912ab`):** 279 para 153 flushes por quadro; o custo por draw ficou em
+  10,55 contra 10,75 µs, então não houve ganho de FPS demonstrável. O caminho GSRL conserva as duas passadas.
+- **Emissão empacotada (`5d7be04`):** reduz chamadas entre renderer e rlgl, mas foi neutra no PS5. Não é
+  uma correção para o 60 fps.
+- **Uploads RGBA8 do driver (`e85de03`):** imagens completas single-sample copiam quatro pixels por vez com
+  os offsets de X reutilizados. Passam 45 casos com ASan/UBSan e as suítes de staging/depth. No console, o
+  prólogo medido caiu de 3,61 para 2,42 ms por quadro; a cena seguinte era mais pesada, então o FPS dessa
+  comparação não isola o ganho.
+- Desligar sampler, censos e frameprof não mudou o FPS de forma relevante. Não há correção escondida em
+  `settings.toml` nem em `ps2x_env.txt`; escala 3, 60 fps e volumes são defaults compilados no PS5.
+
+O travamento intermitente do loading continua sem causa estabelecida. A caixa `savedata/notify.request`
+aceita `threads` desde `4837653`; numa ocorrência, deixar o title aberto e gravar esse pedido registra as
+threads e os objetos pelos quais esperam.
+
 ## Estimativa refeita
 
 Estimativas minhas, a partir do que rodou no console em 2026-12-07.
