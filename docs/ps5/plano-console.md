@@ -315,6 +315,11 @@ desenho.
   blend cai de 7.960 para 7.222 chamadas no replay; na luta, `geomRun` cai de 3.634 para 2.679 flushes
   reais/s (~22% após normalizar pelos comandos das cenas), e o total cai de 173 para 148 por quadro. O FPS
   segue no teto de 60 no Linux, sem ganho de FPS declarado. Medida no console pendente.
+- **Estatísticas do `[glhoist]` publicadas por chamada (`0b35018`):** a amostragem atribuiu 4% das amostras
+  da thread de renderização aos dois `fetch_add` globais por run (~54 mil runs/s na luta). Os totais agora são
+  locais e publicados uma vez no final. Replay idêntico, ainda com 725 comandos e 7.276 triângulos içados;
+  `geomRun`, normalizado pelos comandos, caiu ~6,8% na luta. Evitar a cópia de `batchView` nos runs içados
+  também foi testado, mas foi neutro dentro da variação e descartado. Medida no console pendente.
 - **Guardas dos lookups DATE:** A/B no mesmo binário deu apenas ~2% no `render(GL)` do replay e resultado
   inconsistente nas lutas; mudança descartada.
 - **Cache de hot-call do dispatcher, de 512 para 4096 entradas:** guest de 6,37 para 6,20 ms, dentro da
