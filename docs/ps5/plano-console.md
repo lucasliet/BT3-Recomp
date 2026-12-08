@@ -309,6 +309,14 @@ desenho.
   `PS2X_IDXPAL=1`), e `applyAlphaTest`, `uFboOne`, `uSubScale`, `uFba`, `uIdxMode`, swizzle, `uPerspQ`,
   `uZTex` e `uTexa` passam pelo `cmdFlushed` do `[flushcoalesce]`. Replay idêntico a `PS2X_PALCACHE=0` e à
   build anterior; flushes reais de `effectSpr` caem de 2.435/s para 1.561/s e o sítio da paleta sai do topo.
+- **FBA efetivo na chave do blend (`c2734a8`):** com `PS2X_FBA` desligado, o bit bruto `bc.fba` não altera
+  os fatores GL nem `uFba`, mas ainda drenava o lote ao alternar. A chave passa a usar `s_fbaOn && bc.fba`;
+  com FBA ligado ou DUALSRC o estado efetivo não muda. Replay idêntico com `PS2X_FBA=0` e `=1`. O sítio de
+  blend cai de 7.960 para 7.222 chamadas no replay; na luta, `geomRun` cai de 3.634 para 2.679 flushes
+  reais/s (~22% após normalizar pelos comandos das cenas), e o total cai de 173 para 148 por quadro. O FPS
+  segue no teto de 60 no Linux, sem ganho de FPS declarado. Medida no console pendente.
+- **Guardas dos lookups DATE:** A/B no mesmo binário deu apenas ~2% no `render(GL)` do replay e resultado
+  inconsistente nas lutas; mudança descartada.
 - **Cache de hot-call do dispatcher, de 512 para 4096 entradas:** guest de 6,37 para 6,20 ms, dentro da
   variação entre execuções da baseline (6,20 a 6,37 ms). Descartada.
 - Desligar sampler, censos e frameprof não mudou o FPS de forma relevante. Não há correção escondida em
@@ -318,12 +326,13 @@ O cruzamento de classe por sítio de flush numa luta do Linux (40 s, depois das 
 
 | Classe | Laço | Flushes | Sítios |
 |---|---|---|---|
-| `geomRun` | 58% | 26% | blend, alpha test |
-| `composite` | 17% | 5% | passagem crua da revisão CT16 (69%), blend |
-| `effectTri` | 10% | 1% | blend |
-| `decal` | 6% | 1% | `endMode`, blend |
-| `effectSpr` | 5% | 12% | blend, `endMode`, paleta |
-| `hud2d` | 3% | 53% | `[datebin]` (63%), blend |
+| `geomRun` | 60% | 32% | blend, TCC |
+| `composite` | 19% | 11% | blend, `endMode`, passagem crua |
+| `effectTri` | 10% | 2% | blend |
+| `effectSpr` | 5% | 19% | blend, `endMode` |
+| `decal` | 3% | 2% | `endMode`, blend |
+| `hud2d` | 2% | 32% | `[datebin]`, blend |
+| `geomOne` | 1% | 2% | blend |
 
 Dois limites da leitura. Um flush sem vértices pendentes não chega ao driver. E o `[datebin]` faz três
 submissões reais por snapshot, mais uma vazia, então trocar os três flushes explícitos por dois não
