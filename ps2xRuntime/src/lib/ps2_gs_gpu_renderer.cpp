@@ -14,6 +14,9 @@
 #include "runtime/ps2_seamvk.h"   // [standalone] seamvk::onSwap
 #include "runtime/ps2x_perf_status.h"   // [perf] the shared fps / frame-time / GPU-busy readout
 #include "runtime/ps2x_dueldump.h"   // [dueldump] texture-sample capture (PS2X_DUELDUMP=1)
+#if defined(__PS5__)
+#include "ps5_gpu_stat.h"   // [gpustat]
+#endif
 
 #include <cstdlib>
 #include <cstdio>
@@ -7858,6 +7861,9 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
             }
         }
     } ragStat;
+#if defined(__PS5__)
+    ps5_gpu_stat_enter();   // [gpustat]
+#endif
     if (ps2x_sampler::g_on.load(std::memory_order_relaxed)) ps2x_sampler::attach(1);   // [samp] the render thread
     ensureGl(fbWidth, fbHeight);
     struct GpuTimeScope { GpuTimeScope() { gpuTimeBegin(); } ~GpuTimeScope() { gpuTimeEnd(); } } _gpuTimeScope;   // [gputime]

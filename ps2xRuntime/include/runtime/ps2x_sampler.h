@@ -5,6 +5,9 @@
 // ("<file>.<tag>") is rewritten every 2500 samples with "<count> <address>" lines sorted by count, the address
 // relative to the image base (resolve it with addr2line on the unstripped binary). Touching "<file>.reset"
 // empties the tables and "<file>.dump" makes the next report ignore the sample threshold.
+// Outside the PS5 the hottest counters also get a "#code <address> <bytes>" line with the machine code around
+// them, for code that lives in other images. On the PS5 the samples taken in the console's kernel libraries are
+// left out of the tables; their counters go to "#sys <address> <count>" lines in the first table's file.
 #pragma once
 #include <algorithm>
 #include <atomic>
@@ -26,6 +29,22 @@ namespace ps2x_sampler
 constexpr int kTables = 4;
 constexpr int kSlots = 4096;
 constexpr uint64_t kDumpEvery = 2500;
+#if defined(__PS5__)
+// The console maps its kernel libraries as code that cannot be read (a read killed the title on 2026-12-07)
+// and they carry no symbols here. A thread the signal wakes from a sleep reports the sleep's call as well: on
+// 2026-12-07 81% of the render thread's counters sat on one such call. So they are counted apart.
+constexpr uintptr_t kSystemCode = 0x800000000ull;
+constexpr int kSystemPcs = 24;
+struct SystemPc {
+    std::atomic<uintptr_t> pc{0};
+    std::atomic<uint32_t> count{0};
+};
+inline SystemPc g_systemPcs[kSystemPcs];
+#else
+constexpr int kCodeRows = 16;    // hottest counters whose machine code is written out: code outside this image has no symbols
+constexpr int kCodeBefore = 16;   // bytes written before each of those counters
+constexpr int kCodeBytes = 24;   // bytes written from there
+#endif
 
 struct Slot {
     std::atomic<uintptr_t> pc{0};
@@ -54,6 +73,22 @@ inline bool enabled()
     return on;
 }
 
+#if defined(__PS5__)
+/** Counts a sample taken in the console's kernel libraries, for the first kSystemPcs distinct addresses. */
+inline void noteSystemPc(uintptr_t pc)
+{
+    for (SystemPc &entry : g_systemPcs)
+    {
+        uintptr_t seen = entry.pc.load(std::memory_order_relaxed);
+        if (seen == pc || entry.pc.compare_exchange_strong(seen, pc, std::memory_order_relaxed))
+        {
+            entry.count.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+    }
+}
+#endif
+
 /** SIGPROF handler: records the interrupted thread's program counter in its own table. */
 inline void record(int, siginfo_t *, void *context)
 {
@@ -80,6 +115,7 @@ inline void record(int, siginfo_t *, void *context)
     // The console's register block sits six words further into the context than the SDK's ucontext_t says
     // (ps5_log.c's crash handler measured it): word 28 is the interrupted program counter.
     const uintptr_t pc = ((const unsigned long *)context)[28];
+    if (pc >= kSystemCode) { noteSystemPc(pc); return; }
 #else
     const uintptr_t pc = (uintptr_t)((const ucontext_t *)context)->uc_mcontext.gregs[REG_RIP];
 #endif
@@ -190,6 +226,13 @@ inline bool resetIfRequested()
         }
         table.total.store(0); table.dumped.store(0); table.lost.store(0);
     }
+#if defined(__PS5__)
+    for (SystemPc &entry : g_systemPcs)
+    {
+        entry.pc.store(0, std::memory_order_relaxed);
+        entry.count.store(0, std::memory_order_relaxed);
+    }
+#endif
     g_armed = 1;
     return true;
 }
@@ -226,6 +269,22 @@ inline bool dump()
                          (unsigned long long)g_signals.load(std::memory_order_relaxed), (unsigned long long)base);
             for (size_t i = 0; i < rows.size() && i < 400; ++i)
                 std::fprintf(f, "%u %llx\n", rows[i].first, (unsigned long long)rows[i].second);
+#if defined(__PS5__)
+            if (t == 0)
+                for (const SystemPc &entry : g_systemPcs)
+                    if (entry.pc.load(std::memory_order_relaxed))
+                        std::fprintf(f, "#sys %llx %u\n", (unsigned long long)entry.pc.load(std::memory_order_relaxed),
+                                     entry.count.load(std::memory_order_relaxed));
+#else
+            for (size_t i = 0; i < rows.size() && i < kCodeRows; ++i)
+                if (rows[i].second > 0x1000u)
+                {
+                    const unsigned char *code = (const unsigned char *)(base + rows[i].second - kCodeBefore);
+                    std::fprintf(f, "#code %llx", (unsigned long long)rows[i].second);
+                    for (int b = 0; b < kCodeBytes; ++b) std::fprintf(f, " %02x", code[b]);
+                    std::fputc('\n', f);
+                }
+#endif
             std::fclose(f);
             wrote = true;
         }

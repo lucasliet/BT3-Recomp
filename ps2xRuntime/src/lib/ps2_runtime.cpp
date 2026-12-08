@@ -1383,6 +1383,7 @@ double g_fpPresent = 0, g_fpBar = 0, g_fpPre = 0, g_fpWait = 0, g_fpLoop = 0; in
 // 18.81 ms loop) with bar/pre/wait all 0.00 -- real work nobody has named, larger than every
 // tracked guest phase except VU1. Everything optimised so far lived in already-named buckets.
 double g_fpSbb = 0, g_fpPad = 0, g_fpBegin = 0, g_fpBlit = 0, g_fpUi = 0, g_fpAudio = 0, g_fpRender = 0;   // [frameprof2]
+double g_fpBeginPoll = 0, g_fpBeginState = 0;   // [frameprof2] the begin phase split: window events, then GL state; the rest is the clear
 std::chrono::steady_clock::time_point g_ps2xBootT0;   // [boot] set by main.cpp at process start
 bool g_ps2xBootLogged = false;                        // [boot] one-shot first-frame marker
 void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
@@ -8712,7 +8713,9 @@ void PS2Runtime::run()
         else
         {
 #endif
+        const auto tBg0 = std::chrono::steady_clock::now();
         bt3BeginDrawing();
+        const auto tBg1 = std::chrono::steady_clock::now();
         // [linuxfix] These two used to sit INSIDE the #if defined(_WIN32) block, which made both unreachable
         // on Linux: the F9 texture-replacement hit/miss dump and the F10 frame dump did nothing there. The dead
         // call also let the compiler drop texmegaHotkey() whole -- its strings never reached the binary, which is
@@ -8748,7 +8751,11 @@ void PS2Runtime::run()
             bt3rlDisableShader();
         }
         bt3ClearBackground(BLACK);
-        { extern double g_fpBegin; g_fpBegin += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - _tBegin).count(); }
+        { extern double g_fpBegin, g_fpBeginPoll, g_fpBeginState;
+          const auto tBg2 = std::chrono::steady_clock::now();
+          g_fpBegin += std::chrono::duration<double, std::milli>(tBg2 - _tBegin).count();
+          g_fpBeginPoll += std::chrono::duration<double, std::milli>(tBg1 - tBg0).count();
+          g_fpBeginState += std::chrono::duration<double, std::milli>(tBg2 - tBg1).count(); }
         const float srcWidth = static_cast<float>(std::max<uint32_t>(1u, presentWidth));
         const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
         const float screenWidth = static_cast<float>(bt3GetScreenWidth());
@@ -9030,7 +9037,15 @@ void PS2Runtime::run()
             g_fpPresent += std::chrono::duration<double, std::milli>(t1 - tP0).count();
             ++g_fpN;
             static auto lastLoop = t1;
-            g_fpLoop += std::chrono::duration<double, std::milli>(t1 - lastLoop).count(); lastLoop = t1;
+            static unsigned long g_fpHist[15] = {};   // [fhist] frames of the period by duration
+            const double frameMs = std::chrono::duration<double, std::milli>(t1 - lastLoop).count();
+            g_fpLoop += frameMs; lastLoop = t1;
+            {   // [fhist] an average hides a frame that just misses a refresh; the edges are milliseconds
+                static const double edge[14] = {17.2, 18, 19, 20, 21, 22, 23, 24, 27, 31, 33.5, 40, 50, 66};
+                int bucket = 0;
+                while (bucket < 14 && frameMs >= edge[bucket]) ++bucket;
+                ++g_fpHist[bucket];
+            }
             if (s_fp)
             {
                 static auto lastPrint = t1;
@@ -9041,15 +9056,24 @@ void PS2Runtime::run()
                     std::fprintf(stderr, "[frameprof] n=%d loop %.1f ms: present %.2f bar %.2f pre %.2f wait %.2f (other %.2f)\n",
                                  g_fpN, g_fpLoop / n, g_fpPresent / n, g_fpBar / n, g_fpPre / n, g_fpWait / n,
                                  (g_fpLoop - g_fpPresent - g_fpBar - g_fpPre - g_fpWait) / n);
+                    std::fprintf(stderr, "[fhist] frames by ms: <17.2:%lu 17:%lu 18:%lu 19:%lu 20:%lu 21:%lu 22:%lu 23:%lu 24-26:%lu"
+                                 " 27-30:%lu 31-33:%lu 34-40:%lu 41-50:%lu 51-66:%lu >66:%lu\n",
+                                 g_fpHist[0], g_fpHist[1], g_fpHist[2], g_fpHist[3], g_fpHist[4], g_fpHist[5], g_fpHist[6], g_fpHist[7],
+                                 g_fpHist[8], g_fpHist[9], g_fpHist[10], g_fpHist[11], g_fpHist[12], g_fpHist[13], g_fpHist[14]);
+                    for (unsigned long &frames : g_fpHist) frames = 0;
                     {   // [frameprof2] split the "other" bucket into the loop's actual segments
                         extern double g_fpSbb, g_fpPad, g_fpBegin, g_fpBlit, g_fpUi, g_fpAudio, g_fpRender;
                         const double named = g_fpSbb + g_fpPad + g_fpBegin + g_fpBlit + g_fpUi + g_fpAudio + g_fpRender;
+                        extern double g_fpBeginPoll, g_fpBeginState;
                         std::fprintf(stderr, "[frameprof2] of that other: sbb %.2f pad %.2f begin %.2f "
                                              "blit %.2f ui %.2f audio %.2f RENDER %.2f -> named %.2f, still unnamed %.2f\n",
                                      g_fpSbb / n, g_fpPad / n, g_fpBegin / n, g_fpBlit / n, g_fpUi / n,
                                      g_fpAudio / n, g_fpRender / n, named / n,
                                      (g_fpLoop - g_fpPresent - g_fpBar - g_fpPre - g_fpWait - named) / n);
+                        std::fprintf(stderr, "[frameprof3] begin: poll %.2f state %.2f clear %.2f\n", g_fpBeginPoll / n,
+                                     g_fpBeginState / n, (g_fpBegin - g_fpBeginPoll - g_fpBeginState) / n);
                         g_fpSbb = g_fpPad = g_fpBegin = g_fpBlit = g_fpUi = g_fpAudio = g_fpRender = 0;
+                        g_fpBeginPoll = g_fpBeginState = 0;
                     }
                     g_fpPresent = g_fpBar = g_fpPre = g_fpWait = g_fpLoop = 0; g_fpN = 0;
                 }

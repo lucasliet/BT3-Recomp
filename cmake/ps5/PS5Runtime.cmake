@@ -17,6 +17,7 @@ set(PS2X_PS5_RUNNER_SOURCES
     "${PS2X_PS5_DIR}/ps5_clock_probe.c"
     "${PS2X_PS5_DIR}/ps5_alloc_probe.c"
     "${PS2X_PS5_DIR}/ps5_fast_clock.c"
+    "${PS2X_PS5_DIR}/ps5_gpu_stat.c"
     "${PS2X_PS5_DIR}/ps5_small_alloc.c"
     "${PS2X_PS5_DIR}/ps5_log.c"
     "${PS2X_PS5_DIR}/ps5_path_shims.c"
@@ -29,7 +30,7 @@ set_source_files_properties(${PS2X_PS5_RUNNER_SOURCES} PROPERTIES
 target_include_directories(ps2_runtime PRIVATE "${PS2X_PS5_DIR}")
 
 # Link-time wraps implemented in src/platform/ps5 (passed to native-app-stage.sh as PS5_EXTRA_WRAPS).
-set(PS2X_PS5_EXTRA_WRAPS "pthread_create lstat readlink getcwd realpath __cxa_thread_atexit_impl clock_gettime" CACHE INTERNAL "PS5 --wrap symbols")
+set(PS2X_PS5_EXTRA_WRAPS "pthread_create lstat readlink getcwd realpath __cxa_thread_atexit_impl clock_gettime sceAgcDriverSubmitDcb sceAgcSuspendPoint sceKernelUsleep usleep" CACHE INTERNAL "PS5 --wrap symbols")
 
 # PPSA plus five digits. 91678 (from SLUS-21678) stays out of the sequential 99xxx homebrew IDs, where
 # another project on the same console already took the previous one by accident.
