@@ -112,6 +112,7 @@ using bt3Font = Font;            // [netmenu2d]
 #define bt3rlSetBlendFactors rlSetBlendFactors
 #define bt3rlSetBlendFactorsSeparate rlSetBlendFactorsSeparate
 #define bt3rlSetBlendMode rlSetBlendMode
+#define bt3rlSetCelTexture rlSetCelTexture
 #define bt3rlSetFramebufferHeight rlSetFramebufferHeight
 #define bt3rlSetFramebufferWidth rlSetFramebufferWidth
 #define bt3rlSetShader rlSetShader

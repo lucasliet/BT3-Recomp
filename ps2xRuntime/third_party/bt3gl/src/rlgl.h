@@ -406,6 +406,7 @@ typedef struct rlDrawCall {
     //unsigned int vaoId;       // Vertex array id to be used on the draw -> Using RLGL.currentBatch->vertexBuffer.vaoId
     //unsigned int shaderId;    // Shader id to be used on the draw -> Using RLGL.currentShaderId
     unsigned int textureId;     // Texture id to be used on the draw -> Use to create new draw call if changes
+    unsigned int celTextureId;  // [ps2x celfuse] Auxiliary texture on unit 7, owned by this draw instead of the whole batch
 
     //Matrix projection;        // Projection matrix for this draw -> Using RLGL.projection by default
     //Matrix modelview;         // Modelview matrix for this draw -> Using RLGL.modelview by default
@@ -728,6 +729,7 @@ RLAPI void rlDrawRenderBatchActive(void);               // Update and draw inter
 RLAPI bool rlCheckRenderBatchLimit(int vCount);         // Check internal buffer overflow for a given number of vertex
 
 RLAPI void rlSetTexture(unsigned int id);               // Set current texture for render batch and check buffers limits
+RLAPI void rlSetCelTexture(unsigned int id);            // [ps2x celfuse] Set the auxiliary texture of the current draw
 
 //------------------------------------------------------------------------------------------------------------------------
 
@@ -1695,6 +1697,37 @@ void rlSetTexture(unsigned int id)
         }
 #endif
     }
+}
+
+/* [ps2x celfuse] Auxiliary textures vary per draw. Split the entry, not the whole batch: the queued
+   vertices keep their own texture and the driver still receives one flush for the run. */
+void rlSetCelTexture(unsigned int id)
+{
+#if defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)
+    rlDrawCall *draw = &RLGL.currentBatch->draws[RLGL.currentBatch->drawCounter - 1];
+    if (draw->celTextureId == id) return;
+
+    const int currentMode = draw->mode;
+    const unsigned int currentTexture = draw->textureId;
+    if (draw->vertexCount > 0)
+    {
+        if (draw->mode == RL_LINES) draw->vertexAlignment = ((draw->vertexCount < 4)? draw->vertexCount : draw->vertexCount%4);
+        else if (draw->mode == RL_TRIANGLES) draw->vertexAlignment = ((draw->vertexCount < 4)? 1 : (4 - draw->vertexCount%4));
+        else draw->vertexAlignment = 0;
+
+        if (!rlCheckRenderBatchLimit(draw->vertexAlignment))
+        {
+            RLGL.State.vertexCounter += draw->vertexAlignment;
+            RLGL.currentBatch->drawCounter++;
+        }
+    }
+
+    if (RLGL.currentBatch->drawCounter >= RL_DEFAULT_BATCH_DRAWCALLS) rlDrawRenderBatch(RLGL.currentBatch);
+    draw = &RLGL.currentBatch->draws[RLGL.currentBatch->drawCounter - 1];
+    draw->mode = currentMode;
+    draw->textureId = currentTexture;
+    draw->celTextureId = id;
+#endif
 }
 
 // Select and active a texture slot
@@ -2869,6 +2902,7 @@ rlRenderBatch rlLoadRenderBatch(int numBuffers, int bufferElements)
         //batch.draws[i].vaoId = 0;
         //batch.draws[i].shaderId = 0;
         batch.draws[i].textureId = RLGL.State.defaultTextureId;
+        batch.draws[i].celTextureId = 0;
         //batch.draws[i].RLGL.State.projection = rlMatrixIdentity();
         //batch.draws[i].RLGL.State.modelview = rlMatrixIdentity();
     }
@@ -3397,8 +3431,16 @@ static void rlDrawRenderBatchInner(rlRenderBatch *batch)
             // NOTE: Batch system accumulates calls by texture0 changes, additional textures are enabled for all the draw calls
             glActiveTexture(GL_TEXTURE0);
 
+            unsigned int celTexture = 0;
             for (int i = 0, vertexOffset = (vbrBase > 0)? vbrBase : 0; i < batch->drawCounter; i++)   /* [ps2x vbring] draws index the ring */
             {
+                if (batch->draws[i].celTextureId > 0 && batch->draws[i].celTextureId != celTexture)
+                {
+                    celTexture = batch->draws[i].celTextureId;
+                    glActiveTexture(GL_TEXTURE0 + 7);   /* [ps2x celfuse] outside rlgl's regular sampler units */
+                    glBindTexture(GL_TEXTURE_2D, celTexture);
+                    glActiveTexture(GL_TEXTURE0);
+                }
                 // Bind current draw call texture, activated as GL_TEXTURE0 and Bound to sampler2D texture0 by default
                 glBindTexture(GL_TEXTURE_2D, batch->draws[i].textureId);
 
@@ -3466,6 +3508,7 @@ static void rlDrawRenderBatchInner(rlRenderBatch *batch)
         batch->draws[i].mode = RL_QUADS;
         batch->draws[i].vertexCount = 0;
         batch->draws[i].textureId = RLGL.State.defaultTextureId;
+        batch->draws[i].celTextureId = 0;
     }
 
     // Reset active texture units for next batch
@@ -3519,12 +3562,14 @@ bool rlCheckRenderBatchLimit(int vCount)
         // Store current primitive drawing mode and texture id
         int currentMode = RLGL.currentBatch->draws[RLGL.currentBatch->drawCounter - 1].mode;
         int currentTexture = RLGL.currentBatch->draws[RLGL.currentBatch->drawCounter - 1].textureId;
+        unsigned int currentCelTexture = RLGL.currentBatch->draws[RLGL.currentBatch->drawCounter - 1].celTextureId;
 
         rlDrawRenderBatch(RLGL.currentBatch);    // NOTE: Stereo rendering is checked inside
 
         // Restore state of last batch so we can continue adding vertices
         RLGL.currentBatch->draws[RLGL.currentBatch->drawCounter - 1].mode = currentMode;
         RLGL.currentBatch->draws[RLGL.currentBatch->drawCounter - 1].textureId = currentTexture;
+        RLGL.currentBatch->draws[RLGL.currentBatch->drawCounter - 1].celTextureId = currentCelTexture;
     }
 #endif
 

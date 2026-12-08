@@ -2000,17 +2000,6 @@ namespace {
         g_wrapState.set(id, want);
     }
 
-    /** Binds the cel texture to its own unit; `bound` caches the id for the current replay. */
-    void bindCelTexture(unsigned id, unsigned &bound)
-    {
-        if (id == bound) return;
-        flushBatch(__LINE__);
-        bt3rlActiveTextureSlot(kCelTextureSlot);
-        bt3rlEnableTexture(id);
-        bt3rlActiveTextureSlot(0);
-        bound = id;
-    }
-
     /**
      * Queues `count` identical opaque-black rectangles of `w` x `h` at the origin as one driver draw. GL blends
      * overlapping primitives of a draw in order, so repeated blend passes need no flush between them; one
@@ -10563,7 +10552,6 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
     const bool hoistOk = s_glHoist && !groundShadowOn();
     bool hoistAll = false;
     size_t celSkip = 0;          // [celfuse] 1 when this command also drew the next one
-    unsigned celBound = 0;       // [celfuse] texture currently on kCelTextureSlot
     const bool celUsable = celFuseOn() && hoistOk && g_locCel >= 0 && !ps2x::gfx::GsGlActive();
     for (size_t ci = ciStart; ci < ciEnd;
          (!hoistAll && ti + 1u < (size_t)DC[ci].triCount) ? (void)++ti : (void)(ti = 0, ci += 1u + celSkip))
@@ -18755,6 +18743,7 @@ if (done.size() < 14 && !done.count(c.texKey))
             }
             if (c.texKey != 0 && c.srcTbp0 >= 13000u && c.srcTbp0 < 14100u) ++g_charSingleN;
             const DrawCmd *celShade = nullptr;
+            unsigned celTextureId = 0;
             // [celfuse] only when one body covers the whole command, and never for the list's last pair, so the
             // end-of-list hooks still run.
             if (celUsable && !fromFbo && (nTri == 1u || hoistAll) && ci + 2u < ciEnd
@@ -18766,7 +18755,7 @@ if (done.size() < 14 && !done.count(c.texKey))
                     celShade = &DC[ci + 1u];
                     ps2xApplyTexFilter(celIt->second, celShade->bilinear || ps2xForceBilinear());
                     applyTexWrap(celIt->second.id, *celShade);
-                    bindCelTexture(celIt->second.id, celBound);
+                    celTextureId = celIt->second.id;
                 }
             }
             applyAlphaFix(tex.id);   // [texreplace] BEFORE the bind -- see applyAlphaFix
@@ -18864,7 +18853,12 @@ if (done.size() < 14 && !done.count(c.texKey))
             auto EMIT_N = [&](float q) { if (gsgl) ps2x::gfx::GsGlEmit().Q(q); else bt3rlNormal3f(q, 0.0f, 1.0f); };
             auto EMIT_V2 = [&](float x, float y) { if (gsgl) ps2x::gfx::GsGlEmit().Vertex2f(x, y); else bt3rlVertex2f(x, y); };
             auto EMIT_V3 = [&](float x, float y, float z) { if (gsgl) ps2x::gfx::GsGlEmit().Vertex3f(x, y, z); else bt3rlVertex3f(x, y, z); };
-            if (gsgl) { bt3rlDrawRenderBatchActive(); ps2x::gfx::GsGlTexture(tex.id); gsGlMirrorUniforms(); ps2x::gfx::GsGlEmit().Begin(ps2x::gfx::GsEmit::Quads); } else bt3rlBegin(BT3RL_QUADS);
+            if (gsgl) { bt3rlDrawRenderBatchActive(); ps2x::gfx::GsGlTexture(tex.id); gsGlMirrorUniforms(); ps2x::gfx::GsGlEmit().Begin(ps2x::gfx::GsEmit::Quads); }
+            else
+            {
+                bt3rlBegin(BT3RL_QUADS);
+                if (celShade) bt3rlSetCelTexture(celTextureId);
+            }
             const int quad[4] = {0, 1, 2, 2};
             // PS2X_TRIWHITE: diagnostic — draw triangles with WHITE vertex color, exposing the raw
             // texture sample (separates color-modulation bugs from UV/sampling bugs).
