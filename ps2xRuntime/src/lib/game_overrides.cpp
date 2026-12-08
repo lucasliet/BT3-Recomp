@@ -6819,7 +6819,7 @@ namespace
         // [notify] The drop box, polled from here rather than from the overlay's draw(). The tick
         // runs every frame whatever the UI is doing, and it is the only place with the guest RAM in
         // hand -- which the box's `dump` verb needs. The module throttles the actual stat().
-        ps2xNotifyPollDropBox(ps2xDropBoxDir(), rdram);
+        ps2xNotifyPollDropBox(ps2xDropBoxDir(), rdram, []() { if (g_ps2xMenuRuntime) g_ps2xMenuRuntime->dumpGuestThreads(); });   // [thrdump]
         ps2DetHashFrame(rdram, ctx->vu0_r);   // [dethash]
         if (g_ps2StepCensus.load(std::memory_order_relaxed)) ps2StepCensusFrame(ctx);   // [stepcensus]
         ps2HalfStepFrame(ctx);        // [halfstep] (no-op unless configured; raises the macro switch on fight frames only)

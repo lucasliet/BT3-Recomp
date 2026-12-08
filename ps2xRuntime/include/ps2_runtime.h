@@ -16,6 +16,7 @@
 #endif
 #include <atomic>
 #include <array>
+#include <chrono>
 #include <mutex>
 #include <condition_variable>
 #include <map>
@@ -693,6 +694,7 @@ public:
     void schedAcquire(int tid, int prio); // block until this tid holds the token
     void schedYield(int tid);             // hand token to next runnable, then re-acquire
     void schedBeginBlock(int tid);        // hand off token + mark blocked (caller waits, then schedAcquire)
+    void dumpGuestThreads();              // [thrdump] scheduler slots and the kernel's sync objects, to the log
 
     // [fibers] PS2X_FIBERS=1 (requires PS2X_SCHED): run guest threads as fibers on ONE host
     // thread so the host owns the frame boundary -- the prerequisite for rollback's
@@ -739,6 +741,7 @@ private:
         bool present = true;
         uint64_t order = 0;
         uint32_t blockPc = 0, blockRa = 0;   // [schedwhy] guest pc/ra at the last block (which wait parked it)
+        std::chrono::steady_clock::time_point blockedSince{};   // [thrdump] when that block began
         std::condition_variable cv;
         struct Ps2xFiber *fiber = nullptr;   // [fibers] null while this tid runs as a host thread
         bool finished = false;               // [fibers] entry returned; the fiber may be reclaimed

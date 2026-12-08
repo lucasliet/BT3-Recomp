@@ -1360,9 +1360,15 @@ namespace ps2_syscalls
         ReleaseWaitThread(rdram, ctx, runtime);
     }
 
+    static const char *threadStateName(int status)
+    {
+        static const char *const names[] = {"?", "RUN", "RDY", "?", "WAIT", "?", "?", "?", "SUSP", "?", "?", "?", "WSUS", "?", "?", "?", "DORM"};
+        const int st = status & 0x1f;
+        return (st >= 0 && st < static_cast<int>(sizeof(names) / sizeof(names[0]))) ? names[st] : "?";
+    }
+
     std::string dumpAllThreadStates()
     {
-        static const char *stName[] = {"?", "RUN", "RDY", "?", "WAIT", "?", "?", "?", "SUSP", "?", "?", "?", "WSUS", "?", "?", "?", "DORM"};
         std::lock_guard<std::mutex> lock(g_thread_map_mutex);
         std::string out;
         char buf[160];
@@ -1370,10 +1376,9 @@ namespace ps2_syscalls
         {
             const auto &info = kv.second;
             if (!info) continue;
-            const int st = info->status & 0x1f;
             snprintf(buf, sizeof(buf), "t%d[e=%x pc=%x %s wt=%d wc=%d] ",
                      kv.first, info->entry, info->currentPc.load(std::memory_order_relaxed),
-                     (st < 17 ? stName[st] : "?"), info->waitType, info->wakeupCount);
+                     threadStateName(info->status), info->waitType, info->wakeupCount);
             out += buf;
         }
         return out;
@@ -1427,6 +1432,57 @@ extern "C" bool ps2xThreadWaitInfo(int tid, int *waitType, int *waitId, int *sem
         if (sema) { *semaCount = sema->count; *semaWaiters = sema->waiters; }
     }
     return true;
+}
+
+// [thrdump] The kernel's half of the on-demand dump (PS2Runtime::dumpGuestThreads calls it): every
+// thread with the object it waits for, then every semaphore and event flag with what it holds. The
+// lists are copied out under the map mutexes and the objects are read one at a time: nothing here
+// holds two of the kernel's locks at once.
+extern "C" void ps2xDumpKernelObjects()
+{
+    std::vector<std::pair<int, std::shared_ptr<ThreadInfo>>> threads;
+    {
+        std::lock_guard<std::mutex> lock(g_thread_map_mutex);
+        for (const auto &kv : g_threads)
+            if (kv.second) threads.emplace_back(kv.first, kv.second);
+    }
+    static const char *const waitNames[] = {"none", "sleep", "sema", "event"};
+    for (const auto &entry : threads)
+    {
+        ThreadInfo &info = *entry.second;
+        std::lock_guard<std::mutex> lock(info.m);
+        const int wait = info.waitType;
+        std::fprintf(stderr, "[thrdump] thread tid=%d entry=0x%x prio=%d state=%s wait=%s/%d wakeupCount=%d suspend=%d\n",
+                     entry.first, info.entry, static_cast<int>(info.priority), ps2_syscalls::threadStateName(info.status),
+                     (wait >= 0 && wait < static_cast<int>(sizeof(waitNames) / sizeof(waitNames[0]))) ? waitNames[wait] : "?",
+                     info.waitId, info.wakeupCount, info.suspendCount);
+    }
+    std::vector<std::pair<int, std::shared_ptr<SemaInfo>>> semas;
+    {
+        std::lock_guard<std::mutex> lock(g_sema_map_mutex);
+        for (const auto &kv : g_semas)
+            if (kv.second) semas.emplace_back(kv.first, kv.second);
+    }
+    for (const auto &entry : semas)
+    {
+        SemaInfo &sema = *entry.second;
+        std::lock_guard<std::mutex> lock(sema.m);
+        std::fprintf(stderr, "[thrdump] sema id=%d count=%d max=%d waiters=%d deleted=%d\n",
+                     entry.first, sema.count, sema.maxCount, sema.waiters, sema.deleted ? 1 : 0);
+    }
+    std::vector<std::pair<int, std::shared_ptr<EventFlagInfo>>> flags;
+    {
+        std::lock_guard<std::mutex> lock(g_event_flag_map_mutex);
+        for (const auto &kv : g_eventFlags)
+            if (kv.second) flags.emplace_back(kv.first, kv.second);
+    }
+    for (const auto &entry : flags)
+    {
+        EventFlagInfo &flag = *entry.second;
+        std::lock_guard<std::mutex> lock(flag.m);
+        std::fprintf(stderr, "[thrdump] evf id=%d bits=0x%x waiters=%d deleted=%d\n",
+                     entry.first, flag.bits, flag.waiters, flag.deleted ? 1 : 0);
+    }
 }
 
 // [fibers] The kernel's per-thread identity, exposed so PS2Runtime::schedFiberLoop can swap it per

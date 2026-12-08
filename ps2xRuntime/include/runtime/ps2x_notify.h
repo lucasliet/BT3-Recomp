@@ -72,6 +72,7 @@ int ps2xNotifyPending();
 //
 //     <kind> <tone> <title> :: <body>        raise a card
 //     dump <prefix>                           write <prefix>.<n>.bin, the whole 32 MB of guest RAM
+//     threads                                 print the guest threads and what each waits for, to the log
 //
 //   kind  net | ach          -- Netplay | Achievement
 //   tone  none | info | good | great | bad
@@ -84,9 +85,10 @@ int ps2xNotifyPending();
 //     && mv "$D/savedata/.notify.tmp" "$D/savedata/notify.request"
 //
 // `dump` is why the poller takes the guest RAM: it is the same buffer PS2X_DUMPKEY + F9 writes,
-// reachable from a terminal instead of only from a keypress. That is the entire input surface a
-// headless diagnosis needs, and it is also the shape a real "capture the guest state" feature
-// should take.
+// reachable from a terminal instead of only from a keypress. `threads` is for a game that stopped
+// progressing: it calls `dumpThreads` once, and a caller with no threads to describe passes nothing.
+// That is the entire input surface a headless diagnosis needs, and it is also the shape a real
+// "capture the guest state" feature should take.
 //
 // It exists because the events that raise a card are all things that have to happen in the game --
 // a session connecting, an achievement earned -- and neither can be provoked from a terminal. It is
@@ -98,7 +100,7 @@ int ps2xNotifyPending();
 // whatever the UI is doing, and it is the only place with the guest RAM in hand. Throttled
 // internally to one look at the file every 15 calls, so a caller can pass this once per frame and
 // pay nothing. Returns the number of notifications raised.
-int ps2xNotifyPollDropBox(const char *dir, const uint8_t *rdram);
+int ps2xNotifyPollDropBox(const char *dir, const uint8_t *rdram, void (*dumpThreads)() = nullptr);
 
 // Renders and plays one tone. Called by ps2xNotifyPush(); declared here because the bus and the
 // synth are separate files and this is the seam between them. It respects the sound switch, so a

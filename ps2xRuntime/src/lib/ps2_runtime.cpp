@@ -1075,6 +1075,7 @@ namespace
 }
 
 extern "C" bool ps2xThreadWaitInfo(int tid, int *waitType, int *waitId, int *semaCount, int *semaWaiters, int *wakeupCount);   // [schedwhy2] Thread.cpp
+extern "C" void ps2xDumpKernelObjects();   // [thrdump] Thread.cpp: the threads, semaphores and event flags
 extern "C" bool ps2xCdTickStale(unsigned ms);   // [dispatchpump]
 extern "C" void ps2xCdTickOnly(uint8_t *, R5900Context *, PS2Runtime *);
 extern "C" void ps2xFixupRingDump();   // [fixupring]
@@ -6177,7 +6178,7 @@ void PS2Runtime::schedBeginBlock(int tid)
     std::lock_guard<std::mutex> lk(m_schedMutex);
     auto it = m_schedThreads.find(tid);
     extern thread_local uint32_t g_schedLastPc, g_schedLastRa;
-    if (it != m_schedThreads.end()) { it->second->blocked = true; it->second->blockPc = g_schedLastPc; it->second->blockRa = g_schedLastRa; }   // [schedwhy]
+    if (it != m_schedThreads.end()) { it->second->blocked = true; it->second->blockPc = g_schedLastPc; it->second->blockRa = g_schedLastRa; it->second->blockedSince = std::chrono::steady_clock::now(); }   // [schedwhy]
     if (m_schedCurrent == tid)
     {
         int nxt = schedPickNextLocked(tid);
@@ -6185,6 +6186,33 @@ void PS2Runtime::schedBeginBlock(int tid)
         m_schedCurrent = nxt;
         if (nxt >= 0) m_schedThreads[nxt]->cv.notify_all();
     }
+}
+
+// [thrdump] The guest threads as the scheduler and the kernel see them, one line each in the log: who
+// holds the token, who is parked, since when and where, and what each waited-for object holds. Asked for
+// through the drop box (`threads`), so a game that stopped progressing can be described while it is
+// still stopped. The two halves are printed under separate locks: a thread entering SleepThread holds
+// its kernel record's mutex while it takes the scheduler's, never the other way round.
+void PS2Runtime::dumpGuestThreads()
+{
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lk(m_schedMutex);
+        std::fprintf(stderr, "[thrdump] sched current=%d\n", m_schedCurrent);
+        for (auto &kv : m_schedThreads)
+        {
+            const SchedThread &s = *kv.second;
+            if (!s.blocked)
+            {
+                std::fprintf(stderr, "[thrdump] sched tid=%d present=%d runnable\n", kv.first, s.present ? 1 : 0);
+                continue;
+            }
+            const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - s.blockedSince).count();
+            std::fprintf(stderr, "[thrdump] sched tid=%d present=%d blocked since=%lldms pc=0x%x ra=0x%x\n",
+                         kv.first, s.present ? 1 : 0, static_cast<long long>(since), s.blockPc, s.blockRa);
+        }
+    }
+    ps2xDumpKernelObjects();
 }
 
 void PS2Runtime::yieldGuestExecutionAfterWake()

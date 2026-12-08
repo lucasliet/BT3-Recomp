@@ -166,7 +166,7 @@ bool parseLine(const std::string &line, NotifyKind &kind, NotifyTone &tone, std:
 
 }   // namespace
 
-int ps2xNotifyPollDropBox(const char *dir, const uint8_t *rdram)
+int ps2xNotifyPollDropBox(const char *dir, const uint8_t *rdram, void (*dumpThreads)())
 {
     static int s_tick = 0;
     if (++s_tick < kPollEvery)
@@ -223,6 +223,15 @@ int ps2xNotifyPollDropBox(const char *dir, const uint8_t *rdram)
             std::fclose(f);
             std::fprintf(stderr, "[notify] wrote %u bytes of guest RAM -> %s\n",
                          (unsigned)PS2_RAM_SIZE, out);
+            continue;
+        }
+
+        // "threads" -- the guest threads and what each one waits for, in the log. For a game that
+        // stopped progressing: the state is read while it is still stuck.
+        if (l == "threads")
+        {
+            if (dumpThreads)
+                dumpThreads();
             continue;
         }
 
