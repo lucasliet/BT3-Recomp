@@ -10068,8 +10068,9 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
         }
         const int want = abe ? 1 : 0;
         const int fixNow = (eq == 2 || eq == 6) ? (int)bc.blendFix : -1;
+        const int fbaNow = (s_fbaOn && bc.fba) ? 1 : 0;
         if (want == curBlendOn && (want == 0 || (eq == curBlendEq && fixNow == curBlendFix
-                                                 && (bc.fba ? 1 : 0) == curBlendFba))) return;
+                                                 && fbaNow == curBlendFba))) return;
         if (flushCensusOn())
         {
             const unsigned pk = ((unsigned)(curBlendOn & 0xF) << 4) | (unsigned)(curBlendEq & 0xF);
@@ -10179,7 +10180,7 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
         }
         else
             bt3rlDisableColorBlend();
-        curBlendOn = want; curBlendEq = eq; curBlendFix = fixNow; curBlendFba = bc.fba ? 1 : 0;
+        curBlendOn = want; curBlendEq = eq; curBlendFix = fixNow; curBlendFba = fbaNow;
     };
     // GS alpha test (TEST.ATE/ATST/AREF): shader-side discard for the AFAIL=0 KEEP case.
     // BT3's stage detail overlays / foliage cutouts / HUD effects are alpha-keyed; without
