@@ -10624,6 +10624,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
     // only tri[] is rewritten per triangle, so the copy is amortised over the run.
     DrawCmd batchView;
     size_t ti = 0;
+    unsigned long glHoistCmds = 0, glHoistTris = 0;
     // [glhoist] A batch's triangles share every field but their vertices, so this per-command body --
     // texture resolution, FBO bind, blend/depth/scissor/mask/uniform application, the whole gate chain --
     // reaches the same conclusion for all of them. Run it ONCE per batch and emit every triangle at the
@@ -10705,7 +10706,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
                                 || DC[ci].hasFlatZ;
             if (couldSqueeze) hoistAll = false;
         }
-        if (hoistAll) { g_glHoistCmds.fetch_add(1, std::memory_order_relaxed); g_glHoistTris.fetch_add(nTri, std::memory_order_relaxed); }
+        if (hoistAll) { ++glHoistCmds; glHoistTris += nTri; }
         const bool cmdLastTri = hoistAll || (ti + 1u >= (size_t)nTri);   // [drawbatch] end-of-command hooks fire once
         if (nTri > 1u)
         {
@@ -20572,6 +20573,11 @@ if (done.size() < 14 && !done.count(c.texKey))
     // path, which reads an empty GL buffer in native mode (a black frame -> flicker).
     if (ps2x::gfx::Texture *pt = d3dFboTexForGl(outId)) g_d3dPresentTex = pt;
 #endif
+    if (glHoistCmds)
+    {
+        g_glHoistCmds.fetch_add(glHoistCmds, std::memory_order_relaxed);
+        g_glHoistTris.fetch_add(glHoistTris, std::memory_order_relaxed);
+    }
     ragStat.epi(6);
     return outId;
 }
