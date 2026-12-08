@@ -639,6 +639,14 @@ namespace
         if (s_on) ps2xForgetTexId(id);
     }
 
+    // [loopsplit] flush sites per command class: loopSplitMark() names the class of the command
+    // the loop is on and flushBatch() counts the site, so a class's flushes name the state that
+    // forces them. Empty unless PS2X_LOOPSPLIT is on.
+    bool loopSplitOn();
+    void loopSplitCountFlush(int line);
+    int g_lsFlushClass = -1;
+    std::map<int, unsigned long> g_lsFlushSites[8];
+
     // [flushcensus] PS2X_FLUSHCENSUS=1: WHICH state change is forcing the GL batch flush?
     // Splitscreen fights issue ~2,722 draw calls/frame with ~2,689 flushes -- 98.8%, i.e. no
     // batching at all -- and `present` is 9.2 ms/frame of real (uncap-proof) work. Counting flushes
@@ -650,6 +658,7 @@ namespace
     { static const bool v = [](){ const char *e = std::getenv("PS2X_FLUSHCENSUS"); return e && e[0] && e[0] != '0'; }(); return v; }
     static inline void flushBatch(int line)
     {
+        loopSplitCountFlush(line);   // [loopsplit]
         if (flushCensusOn())
         {
             ++g_flushHist[line];
@@ -2407,7 +2416,7 @@ namespace
         return LS_HUD;
     }
 
-    /** Prints and resets the per-class totals once a second. */
+    /** Prints and resets the per-class totals once a second, with each class's three busiest flush sites. */
     void loopSplitReport()
     {
         static auto last = std::chrono::steady_clock::now();
@@ -2420,9 +2429,24 @@ namespace
         {
             const LoopSplitClass &a = g_lsAcc[i];
             if (a.cmds) std::fprintf(stderr, " %s %.1f/%.1f/%.0f/%.0f", kLsName[i], a.ms / dt, a.flushMs / dt, a.cmds / dt, a.flushes / dt);
+            if (!g_lsFlushSites[i].empty())
+            {
+                std::vector<std::pair<int, unsigned long>> sites(g_lsFlushSites[i].begin(), g_lsFlushSites[i].end());
+                std::sort(sites.begin(), sites.end(), [](auto &x, auto &y){ return y.second < x.second; });
+                std::fprintf(stderr, " %s@", kLsName[i]);
+                for (size_t k = 0; k < sites.size() && k < 3; ++k) std::fprintf(stderr, "%sL%d=%lu", k ? "+" : "", sites[k].first, sites[k].second);
+                g_lsFlushSites[i].clear();
+            }
             g_lsAcc[i] = LoopSplitClass{};
         }
         std::fprintf(stderr, "\n");
+    }
+
+    /** Counts a flush at `line` against the class of the command the replay loop is on; nothing when the switch is off. */
+    void loopSplitCountFlush(int line)
+    {
+        if (g_lsFlushClass < 0 || !loopSplitOn()) return;
+        ++g_lsFlushSites[g_lsFlushClass][line];
     }
 
     /**
@@ -2432,6 +2456,7 @@ namespace
     void loopSplitMark(int cls)
     {
         if (!loopSplitOn()) return;
+        g_lsFlushClass = cls;
         const auto now = std::chrono::steady_clock::now();
         if (g_lsOpen >= 0)
         {
