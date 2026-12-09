@@ -47,6 +47,10 @@ bool UiSdlInit(void *sdlWindow, void *glContext)
         std::fprintf(stderr, "[uisdl] ImGui_ImplSDL2_InitForOpenGL failed\n");
         return false;
     }
+#if defined(__PS5__)
+    // The overlay uses the host pad service for digital navigation without analog slider input.
+    ImGui_ImplSDL2_SetGamepadMode(ImGui_ImplSDL2_GamepadMode_Manual, nullptr, 0);
+#endif
     // Watch, never consume: raylib polls SDL itself and must keep receiving everything.
     SDL_AddEventWatch(UiSdlEventWatch, nullptr);
     g_up = true;

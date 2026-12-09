@@ -2184,7 +2184,7 @@ void PS2SettingsOverlay::draw(PS2Runtime &runtime)
     const bool wasVisible = m_visible;
     try
     {
-        ps2x::gfx::UiBegin();
+        ps2x::gfx::UiBegin(m_visible && m_captureAction < 0 && m_captureComboSlot < 0);
 
         pushDbzTheme();
         DbzThemeScope dbzTheme;   // pops all 40 style colours on scope exit

@@ -12,7 +12,7 @@
 namespace ps2x::gfx
 {
     void UiSetup();
-    void UiBegin();
+    void UiBegin(bool overlayGamepad = false);
     void UiEnd();
     void UiShutdown();
 

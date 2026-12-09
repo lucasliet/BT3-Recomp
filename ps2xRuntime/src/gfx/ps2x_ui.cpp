@@ -10,6 +10,10 @@
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 #include "runtime/ui_sdl.h"   // [C] ImGui platform backend on SDL2 (replaces rlImGui)
+#if defined(__PS5__)
+#include "gfx/overlay_gamepad.h"
+#include "runtime/ps2_host_pad.h"
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -108,7 +112,7 @@ namespace ps2x::gfx
         }
     }
 
-    void UiBegin()
+    void UiBegin(bool overlayGamepad)
     {
 #if defined(_WIN32)
         if (NativeVideo())
@@ -121,6 +125,18 @@ namespace ps2x::gfx
 #endif
         {
             if (UiSdlInputActive()) UiSdlNewFrame(); else feedImGuiInput();
+#if defined(__PS5__)
+            if (overlayGamepad || (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableGamepad))
+            {
+                unsigned buttons = 0;
+                if (overlayGamepad && ps2x_pad::available(0))
+                    for (int button = GAMEPAD_BUTTON_LEFT_FACE_UP; button <= GAMEPAD_BUTTON_RIGHT_FACE_DOWN; ++button)
+                        if (ps2x_pad::buttonDown(0, button)) buttons |= 1u << button;
+                FeedOverlayGamepad(ImGui::GetIO(), buttons, overlayGamepad);
+            }
+#else
+            (void)overlayGamepad;
+#endif
             ImGui_ImplOpenGL3_NewFrame();
             {   // [uisize] PS2X_UILOG=1: the overlay's idea of the screen vs raylib's, whenever either changes (window-mode switches)
                 static const bool s_log = [](){ const char *v = std::getenv("PS2X_UILOG"); return v && v[0] && v[0] != '0'; }();
