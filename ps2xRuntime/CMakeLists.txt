@@ -961,6 +961,23 @@ target_include_directories(ps2_runtime PUBLIC
 )
 
 target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2x_settings)
+if(PS2X_IS_PS5 AND PS2X_PS5_MPEG2_PREFIX)
+    set(PS2X_PS5_MPEG2_LIBRARIES)
+    foreach(library avcodec swscale avutil)
+        set(archive "${PS2X_PS5_MPEG2_PREFIX}/lib/lib${library}.a")
+        if(NOT EXISTS "${archive}")
+            message(FATAL_ERROR "PS5 MPEG-2 SDK is missing ${archive}")
+        endif()
+        list(APPEND PS2X_PS5_MPEG2_LIBRARIES "${archive}")
+    endforeach()
+    if(NOT EXISTS "${PS2X_PS5_MPEG2_PREFIX}/include/libavcodec/avcodec.h")
+        message(FATAL_ERROR "PS5 MPEG-2 SDK is missing headers in ${PS2X_PS5_MPEG2_PREFIX}/include")
+    endif()
+    set_source_files_properties(src/lib/Kernel/Stubs/MPEG.cpp PROPERTIES
+        COMPILE_DEFINITIONS PS2X_PS5_MPEG2=1
+        INCLUDE_DIRECTORIES "${PS2X_PS5_MPEG2_PREFIX}/include")
+    target_link_libraries(ps2_runtime PRIVATE ${PS2X_PS5_MPEG2_LIBRARIES})
+endif()
 
 # [ach] rcheevos carries its own include/ as an INTERFACE include dir, so this one line is the whole
 # wiring. PRIVATE would work too, except the probe targets below include ps2x_achieve.h and nothing

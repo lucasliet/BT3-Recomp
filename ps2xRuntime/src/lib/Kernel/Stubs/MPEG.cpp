@@ -1,7 +1,8 @@
 #include "Common.h"
 #include "MPEG.h"
 
-#if !defined(PS2X_NO_FFMPEG)
+#if !defined(PS2X_NO_FFMPEG) || defined(PS2X_PS5_MPEG2)
+#define PS2X_HAVE_MPEG_DECODER
 extern "C"
 {
 #include <libavcodec/avcodec.h>
@@ -21,7 +22,7 @@ extern "C"
 extern std::atomic<uint32_t> g_ps2FmvActive; // [fmvphase] defined in ps2_gs_gpu.cpp
 void ps2GsEmitFmvFrame();                   // [fmvblit] defined in ps2_gs_gpu.cpp
 extern std::atomic<uint32_t> g_ps2MovieActive;  // [movsync] defined in ps2_gs_gpu.cpp
-#if defined(PS2X_NO_FFMPEG)
+#if !defined(PS2X_HAVE_MPEG_DECODER)
 extern std::atomic<uint32_t> g_ps2ForceSkipFrames; // [skipforce] defined in ps2_gs_gpu.cpp
 #endif
 extern std::atomic<uint64_t> g_ps2MovieSession; // [movsync] defined in ps2_gs_gpu.cpp
@@ -48,7 +49,7 @@ namespace ps2_stubs
             std::vector<uint8_t> rgba;
         };
 
-#if !defined(PS2X_NO_FFMPEG)
+#if defined(PS2X_HAVE_MPEG_DECODER)
         std::string ffmpegErrorString(int err)
         {
             std::array<char, AV_ERROR_MAX_STRING_SIZE> buffer{};
@@ -2270,11 +2271,11 @@ namespace ps2_stubs
                 std::fprintf(stderr, "[movprobe] VIDEO INIT session=%llu mpeg=0x%x haveFrame=%d\n",
                              (unsigned long long)sess, mpegAddr, haveFrame ? 1 : 0);
         }
-#if !defined(PS2X_NO_FFMPEG)
+#if defined(PS2X_HAVE_MPEG_DECODER)
         ::ps2GsEmitFmvFrame(); // publish the movie frame currently in VRAM
 #endif
 
-#if defined(PS2X_NO_FFMPEG)
+#if !defined(PS2X_HAVE_MPEG_DECODER)
         // No picture is ever decoded, so there is no movie frame to publish: the capture would be the
         // guest's blank picture plus whatever textures share that VRAM page (a screen of garbage on the
         // console between the logos and the copyright notice).

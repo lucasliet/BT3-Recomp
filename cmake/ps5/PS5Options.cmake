@@ -17,8 +17,9 @@ set(PS2X_ENABLE_SCCACHE OFF CACHE BOOL "The PS5 toolchain owns the compiler laun
 set(PS2X_DISABLE_PGS ON CACHE BOOL "No Vulkan GS backend on the PS5" FORCE)
 set(PS2X_DISABLE_SEAMVK ON CACHE BOOL "No native Vulkan renderer on the PS5" FORCE)
 
-# No FFmpeg build for the PS5 yet: FMV override and the MPEG stubs need PS2X_NO_FFMPEG guards (phase 1).
-set(PS2X_ENABLE_FFMPEG OFF CACHE BOOL "No FFmpeg on the PS5" FORCE)
+# The external video override uses the desktop FFmpeg stack. The native MPEG stub can use a smaller SDK.
+set(PS2X_ENABLE_FFMPEG OFF CACHE BOOL "No desktop FFmpeg on the PS5" FORCE)
+set(PS2X_PS5_MPEG2_PREFIX "" CACHE PATH "PS5 static FFmpeg SDK for the native MPEG-2 opening")
 
 # Installation option A: data/ is extracted on the PC and copied over FTP, so the front-end's
 # libarchive installer stays out for now (option B, on the console, comes later).
