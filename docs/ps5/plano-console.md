@@ -302,16 +302,17 @@ console. O próximo passo é medir onde o quadro espera a GPU (as barreiras de t
 O `[barstat]` cronometra só o caminho bloqueante e reportou **0 barreiras** em todas as 87 linhas da luta:
 o `[asyncstage]` já migrara as leituras. Instrumentei então o ponto onde a espera teria ido — o
 `glGetBufferSubData` que consome, na passagem seguinte, a leitura emitida no quadro anterior
-(`[asyncstage] wait_ms`, atrás de `PS2X_ASYNCWAIT`). No console: **3,1–5,5 ms/s em 36–103 consumos**
-(≈0,05–0,09 ms cada). A mesma medição no Linux dá ~214 ms/s. A espera da leitura assíncrona não é o
-gargalo do console; hipótese falsificada por medida, não por argumento.
+(`[asyncstage] wait_ms`, atrás de `PS2X_ASYNCWAIT`). No console, a etapa de consumo somou
+**3,1–5,5 ms por janela de cerca de um segundo**, em 36–103 passagens (incluindo 0–10 sem
+consumo). A mesma medição no Linux dá ~214 ms por janela. Adiar esse consumo não é uma
+prioridade no PS5; a medição não inclui a emissão da próxima leitura nem o fallback síncrono.
 
 A luta desta sessão ficou em 46–51 fps (`guest` 12,7–14,6 ms). O orçamento restante do quadro, tudo
 medido: `RENDER` 11,1–13,0 ms, `begin` 0,4–2,6, `present` 1,4–5. O laço de comandos domina, e as classes
 no console são: `geomRun` 202,9 ms/s (Linux: 113,6) e `effectSpr` 138,2 ms/s com **75 ms/s dentro dos
-flushes** (~1,5 ms por quadro, os flushes mais caros do jogo). O teto de 60 fps está a ~1–3 ms; o alvo
-seguinte, com medida por trás, é o custo por comando dessas duas classes no console — não mais flushes,
-nem esperas de leitura.
+flushes** (~1,5 ms por quadro de jogo). O loop do host ficou perto de 17 ms, mas o jogo levou
+cerca de 20–22 ms por quadro nessa janela. Reduzir o custo de `geomRun` e `effectSpr` é um
+alvo mensurável; falta verificar quanto disso chega ao ritmo da lógica do jogo.
 
 ### Otimizações medidas em 2026-12-08
 
@@ -403,6 +404,12 @@ ganharia nada no console; o que custava ali era o número de snapshots (~53/quad
 O travamento intermitente do loading continua sem causa estabelecida. A caixa `savedata/notify.request`
 aceita `threads` desde `4837653`; numa ocorrência, deixar o title aberto e gravar esse pedido registra as
 threads e os objetos pelos quais esperam.
+
+O dump de 9 de dezembro em `m34` saiu durante o boot, antes de `MAIN_MENU`. A mesma sessão passou
+pelas leituras do duelo (`0x1008`, `0x1288`, `0xa7986`) e chegou à luta. O dump não sustenta a
+hipótese de que as threads de som tenham travado o loading. No caso anterior relatado no minigame,
+as leituras observadas pararam antes de `0xa7986`; essa é a janela a capturar no próximo travamento
+do duelo NTSC-U.
 
 ## Estimativa refeita
 
