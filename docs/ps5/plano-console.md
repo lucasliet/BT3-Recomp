@@ -264,6 +264,39 @@ textura era um `glFinish()` ali, milhares por segundo; se a nova build não trou
 fps, o próximo ponto são as leituras de barreira (`flushPageToVram`), que esperam a GPU a cada quadro por
 desenho.
 
+### Medida no console em 2026-12-09 (build `0b35018`)
+
+Duas lutas na mesma build, uma em 8 de dezembro às 18:41 (`m31`) e outra em 9 de dezembro (`m32`), com os
+diagnósticos do `ps2x_env.txt` ligados. As cenas diferem, por isso cada linha vai com a sua sessão.
+
+| Medida | Antes (7 dez) | `m31` | `m32` |
+|---|---|---|---|
+| GAME na luta | 38,8 fps | 36–50 fps | 36–53 fps |
+| Flushes reais por segundo | 9.552 | 5.684 | 3.437 |
+| Tempo dentro dos flushes | ~202 ms/s (20 µs por flush) | 178 ms/s (31 µs) | 129 ms/s (38 µs) |
+| Laço de comandos, todas as classes | — | 481 ms/s | 388 ms/s |
+
+- **Os flushes caíram 40–64%, e o fps não acompanhou.** O custo por flush subiu de 20 para 31–38 µs: o que
+  sobrou são os flushes caros. Reduzir a contagem já não é o caminho; a leitura de 7 de dezembro ("faltam
+  ~3 ms por quadro na thread de renderização") está superada.
+- **A thread de renderização não está saturada.** Ela usa 500–680 ms de CPU por segundo (`[gpustat]`), e o
+  replay de comandos é 89–100% CPU dentro do próprio wall (`[ragstat-cpu]`). Ainda assim o quadro leva
+  ~17 ms: `RENDER` 9–12 ms, `present` 2–5 ms, `begin` 1,2–3,7 ms (`[frameprof]`/`[frameprof2]`). Como
+  nenhuma parte chega a 16,7 ms sozinha, o quadro é feito de segmentos com espera da GPU entre eles.
+- **`usleep`**: 99–283 ms/s em 21–255 chamadas, a espera que vira sleep depois de 200 µs de spin.
+  `dcb submit` é barato (2.200–3.300 chamadas, 10–15 ms/s).
+- **Amostrador**: 87% das amostras da thread de renderização caem num único contador da libsys
+  (`0x80000038c`, 123 mil amostras), que não coincide com nenhuma das quatro funções que o `[gpustat-fn]`
+  imprime. Identificar esse endereço exige símbolos do firmware, que não estão aqui. Os nomes resolvidos
+  contra `llvm-pie.elf` para os contadores restantes **não são confiáveis**: o payload não tem tabela de
+  linhas, e o `addr2line` dá a cada contador o símbolo anterior (funções do Mesa e do miniaudio apareceram
+  como as mais quentes da thread, o que é implausível).
+- **A thread do jogo** também não satura: 11–15 ms por quadro (`guest_ms`).
+
+Consequência para a ordem de trabalho: as otimizações de CPU por comando que restam têm teto pequeno no
+console. O próximo passo é medir onde o quadro espera a GPU (as barreiras de textura e as leituras
+`flushPageToVram` do `[livesync]`) e quanto custa o fill na escala interna 3, antes de escolher a mudança.
+
 ### Otimizações medidas em 2026-12-08
 
 - **Escrita direta no anel (`24909ae`):** no Linux, os flushes caíram de 149,06 para 6,85 ms/s nos 38
