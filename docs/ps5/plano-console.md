@@ -227,6 +227,10 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 - [x] Cenário borrado no PS5: era o desfoque de profundidade ligado por padrão sem `settings.toml`.
 - [x] Alocador de blocos pequenos na frente do `app_heap.c` do ps5-opengl.
 - [ ] Travada intermitente no boot: a fila de leituras do disco para (`0x26B900` consultando o estado).
+- [ ] Recriar a captura de replay: a baseline de paridade (`decal-base.gs`, um dump do PCSX2) foi perdida
+  junto com `/tmp/bt3-work.k0` no reinício da máquina de desenvolvimento. Sem ela, as próximas mudanças de
+  desenho só podem ser validadas por A/B de capturas de tela no Linux (`PS2X_SHOT_DIR` no `linux-fight.sh`)
+  até um novo dump ser gravado no PCSX2 e reproduzido nas duas builds.
 - [ ] Pacote de texturas ampliadas.
 - [ ] Tirar as linhas de diagnóstico do `ps2x_env.txt` do console.
 
