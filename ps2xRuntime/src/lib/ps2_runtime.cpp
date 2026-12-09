@@ -3935,7 +3935,19 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
     // framebuffer the way running the op body from the pump did (SNDDISP -> pink).
     // Runs on all guest threads (throttled) since the spinning thread may not be main.
     {
-        static const bool s_sndAck = [](){ const char *v = std::getenv("PS2X_BT3_SNDACK"); return v && v[0] && v[0] != '0'; }();
+        static const bool s_sndAck = [](){
+            const char *v = std::getenv("PS2X_BT3_SNDACK");
+            if (v && v[0]) return v[0] != '0';
+#if defined(__PS5__)
+            // Default ON on the console: the sound service thread sleeps forever there (nothing
+            // wakes it after its first SleepThread), so without this stand-in the boot/menu stall
+            // at 0x26cd00 returns whenever the scheduler loses the race. Dump of 2026-12-09 shows
+            // exactly that state: main spinning on the handshake flag, service thread asleep.
+            return true;
+#else
+            return false;
+#endif
+        }();
         if (s_sndAck)
         {
             static thread_local uint32_t s_ackCtr = 0u;
