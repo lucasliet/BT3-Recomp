@@ -216,7 +216,8 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 - [x] Áudio (driver `ps5` do SDL2).
 - [ ] Atalho do overlay: clique do touchpad + Options. Falta confirmar no console.
 - [ ] Saves: a leitura do memory card funciona; falta confirmar gravação e releitura.
-- [ ] Overlay de configurações navegável pelo controle.
+- [ ] Confirmar no console a navegação digital do overlay (`042e8c7`): direcional, X e círculo;
+  a build PS5 e o teste sem janela já passam.
 - [ ] FMVs: sem decodificador, a abertura é pulada.
 
 ### Fase 4: desempenho e imagem
@@ -237,7 +238,7 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 ### Fase 5: release
 
 - [x] Title ID definitivo (`PPSA91678`).
-- [ ] Arte e instruções de instalação.
+- [x] Ícone empacotado e [instruções de instalação e atualização](README.md#instalação-no-console).
 - [ ] Sem CI: o build precisa da ISO, então fica local.
 
 ### Onde a luta gasta no PS5 (medido em 2026-12-07)
@@ -410,6 +411,12 @@ pelas leituras do duelo (`0x1008`, `0x1288`, `0xa7986`) e chegou à luta. O dump
 hipótese de que as threads de som tenham travado o loading. No caso anterior relatado no minigame,
 as leituras observadas pararam antes de `0xa7986`; essa é a janela a capturar no próximo travamento
 do duelo NTSC-U.
+
+O log anterior de `m33` contém uma falha separada: ainda no boot, `GAME=0` e o perfil
+repete o grupo `0x26cd00`, associado no código à espera de confirmação do serviço de áudio.
+O perfil agrupa endereços, então não identifica sozinho a instrução que parou. O A/B no Linux
+com `PS2X_BT3_SNDACK=0/1` chegou à luta nas duas execuções e não reproduziu o bloqueio;
+o contorno segue desativado por padrão.
 
 ## Estimativa refeita
 

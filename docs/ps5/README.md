@@ -41,11 +41,16 @@ Opção nova no desktop: `PS2X_ENABLE_FFMPEG` (padrão `ON`, nada muda no build 
 
 ## Estado
 
-As fases 0 a 2 estão fechadas: o `ps2EntryRunner` com o
-código gerado do jogo compila para o PS5 e o alvo `ps2x_ps5_title` monta a pasta do title
-(`dist/ps5/PPSA91678`, com `eboot.bin`). No console (2026-12-03) o title boota e
-entra em luta a cerca de 30 fps; faltam os 60 fps e um defeito de imagem no cenário, descritos em
-`plano-console.md`.
+O title nativo abre menus e lutas, com áudio e DualSense. O alvo `ps2x_ps5_title`
+monta `dist/ps5/PPSA91678`, com o executável, os metadados e o ícone de 512×512.
+A luta medida em 9 de dezembro ficou em 46–51 fps. O objetivo de 60 fps e a
+investigação do carregamento intermitente estão em [plano-console.md](plano-console.md).
+
+## Instalação no console
+
+Prepare o toolchain e gere o código a partir da sua ISO NTSC-U conforme
+o [guia de build](plano-console.md#como-montar-e-instalar). Deixe o BT3 fechado e
+confirme que o FTP do console e o ShadowMountPlus estão ativos. Na raiz do repositório:
 
 ```sh
 scripts/ps5/configure.sh
@@ -53,6 +58,15 @@ cmake --build build-ps5 --target ps2x_ps5_title -j 16
 scripts/ps5/stage-game-data.sh /caminho/bt3-usa.iso      # ELF + ISO em dist/ps5/PPSA91678/data
 scripts/ps5/deploy.sh <ip-do-ps5> dist/ps5/PPSA91678
 ```
+
+O envio termina com um pedido de rescan ao ShadowMountPlus. Aguarde o rescan e abra
+**BT3 Recomp** na seção de jogos. Se o console recusar a abertura
+logo após uma atualização, confirme o rescan antes de reinstalar: um `eboot.bin` presente
+via FTP não comprova que o launcher já releu o title.
+
+Para atualizar só o executável de uma instalação existente, use
+`scripts/ps5/deploy.sh --eboot-only <ip-do-ps5> dist/ps5/PPSA91678`. O script envia o
+arquivo temporário antes da troca e solicita o mesmo rescan, sem reenviar a ISO.
 
 No PS5 o title boota o jogo direto (sem o front-end), numa janela fixa de 1920x1080, grava
 `boot.txt` e `logs/bt3.log` na própria pasta e pula a abertura, porque não há decodificador de vídeo.
