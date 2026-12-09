@@ -2598,6 +2598,7 @@ namespace
     };
     std::unordered_map<uint64_t, AsyncStage> g_asyncStage;
     unsigned long g_asyncStageHits = 0ul, g_asyncStageSync = 0ul;
+    uint64_t g_asyncStageWaitNs = 0u, g_asyncStageWaitCalls = 0u;   // [asyncwait] GPU wait in the consume step, while PS2X_ASYNCWAIT is on
     bool asyncStageOn()
     {
         static const bool s = [](){ const char *v = std::getenv("PS2X_ASYNCSTAGE"); return !(v && v[0] == '0'); }();
@@ -2624,6 +2625,8 @@ namespace
         // capture this pass's rect before it is overridden by the consumed one
         const bool cRect = rectUsed; const int cX0 = rX0, cY0 = rY0, cX1 = rX1, cY1 = rY1;
         bool consumed = false;
+        static const bool s_waitStat = [](){ const char *v = std::getenv("PS2X_ASYNCWAIT"); return !(v && v[0] == '0'); }();
+        const auto wait0 = s_waitStat ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         if (canConsume)
         {
             const int b = as.cur;
@@ -2647,6 +2650,11 @@ namespace
             consumed = true; ++g_asyncStageHits;
         }
         else ++g_asyncStageSync;
+        if (s_waitStat)
+        {
+            g_asyncStageWaitNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - wait0).count();
+            ++g_asyncStageWaitCalls;
+        }
         // issue this pass's read asynchronously into the other buffer
         {
             const int b = consumed ? (as.cur ^ 1) : as.cur;
@@ -2667,7 +2675,14 @@ namespace
                 static auto last = std::chrono::steady_clock::now();
                 const auto now = std::chrono::steady_clock::now();
                 if (std::chrono::duration<double>(now - last).count() >= 1.0)
-                { last = now; std::fprintf(stderr, "[asyncstage] async=%lu sync=%lu\n", g_asyncStageHits, g_asyncStageSync); g_asyncStageHits = g_asyncStageSync = 0ul; }
+                {
+                    last = now;
+                    std::fprintf(stderr, "[asyncstage] async=%lu sync=%lu", g_asyncStageHits, g_asyncStageSync);
+                    if (g_asyncStageWaitCalls)
+                        std::fprintf(stderr, " wait_ms=%.1f/%.0f calls", (double)g_asyncStageWaitNs / 1.0e6, (double)g_asyncStageWaitCalls);
+                    std::fprintf(stderr, "\n");
+                    g_asyncStageHits = g_asyncStageSync = 0ul; g_asyncStageWaitNs = g_asyncStageWaitCalls = 0u;
+                }
             }
         }
         return consumed;
