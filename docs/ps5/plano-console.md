@@ -218,7 +218,7 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 - [ ] Saves: a leitura do memory card funciona; falta confirmar gravação e releitura.
 - [ ] Confirmar no console a navegação digital do overlay (`042e8c7`): direcional, X e círculo;
   a build PS5 e o teste sem janela já passam.
-- [ ] FMVs: sem decodificador, a abertura é pulada.
+- [x] FMVs: abertura nativa decodificada no PS5 (`0b2ed9e`, FFmpeg 7.1.5 mínimo compilado com o SDK). Confirmado no console em 9 de dezembro: o filme roda completo a 60 fps, com áudio, termina na title screen e Start avança — o fluxo do hardware.
 
 ### Fase 4: desempenho e imagem
 
