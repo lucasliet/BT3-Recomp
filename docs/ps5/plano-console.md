@@ -297,6 +297,22 @@ Consequência para a ordem de trabalho: as otimizações de CPU por comando que 
 console. O próximo passo é medir onde o quadro espera a GPU (as barreiras de textura e as leituras
 `flushPageToVram` do `[livesync]`) e quanto custa o fill na escala interna 3, antes de escolher a mudança.
 
+#### Segunda medida (mesmo dia, build `9b68943`): a hipótese da leitura assíncrona caiu
+
+O `[barstat]` cronometra só o caminho bloqueante e reportou **0 barreiras** em todas as 87 linhas da luta:
+o `[asyncstage]` já migrara as leituras. Instrumentei então o ponto onde a espera teria ido — o
+`glGetBufferSubData` que consome, na passagem seguinte, a leitura emitida no quadro anterior
+(`[asyncstage] wait_ms`, atrás de `PS2X_ASYNCWAIT`). No console: **3,1–5,5 ms/s em 36–103 consumos**
+(≈0,05–0,09 ms cada). A mesma medição no Linux dá ~214 ms/s. A espera da leitura assíncrona não é o
+gargalo do console; hipótese falsificada por medida, não por argumento.
+
+A luta desta sessão ficou em 46–51 fps (`guest` 12,7–14,6 ms). O orçamento restante do quadro, tudo
+medido: `RENDER` 11,1–13,0 ms, `begin` 0,4–2,6, `present` 1,4–5. O laço de comandos domina, e as classes
+no console são: `geomRun` 202,9 ms/s (Linux: 113,6) e `effectSpr` 138,2 ms/s com **75 ms/s dentro dos
+flushes** (~1,5 ms por quadro, os flushes mais caros do jogo). O teto de 60 fps está a ~1–3 ms; o alvo
+seguinte, com medida por trás, é o custo por comando dessas duas classes no console — não mais flushes,
+nem esperas de leitura.
+
 ### Otimizações medidas em 2026-12-08
 
 - **Escrita direta no anel (`24909ae`):** no Linux, os flushes caíram de 149,06 para 6,85 ms/s nos 38
