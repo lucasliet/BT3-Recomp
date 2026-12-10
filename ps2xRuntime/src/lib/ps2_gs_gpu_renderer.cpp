@@ -7877,54 +7877,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
             else if (t2.time_since_epoch().count()) g_rsC += ms(t2, te);   // segment renders return before the post section
         }
     } secStat(m_segMode);
-    // [ragstat] PS2X_RAGSTAT=1: per-call cost anatomy of this function -- entries/s, time before the
-    // per-command loop (fixed prologue), inside it, after it, commands iterated. The present thread
-    // enters here once per PRERENDER chunk and per barrier service, i.e. thousands of times a frame.
-    struct RagStat {
-        static bool on() { static const bool s = [](){ const char *v = std::getenv("PS2X_RAGSTAT"); return v && v[0] && v[0] != '0'; }(); return s; }
-        std::chrono::steady_clock::time_point t0, t1{}, t2{}, tp{}; size_t n = 0; bool active;
-        timespec cpu0{};   // thread CPU time of the call: below the wall time when the thread waits (for the GPU)
-        enum { kPh = 12 }; double ph[kPh] = {};
-        RagStat() : active(on()) { if (active) { t0 = std::chrono::steady_clock::now(); tp = t0; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu0); } }
-        void phase(int k) { if (active && k >= 0 && k < kPh) { const auto t = std::chrono::steady_clock::now(); ph[k] += std::chrono::duration<double, std::milli>(t - tp).count(); tp = t; } }
-        void markLoop(size_t cnt) { if (active) { phase(kPh - 1); t1 = std::chrono::steady_clock::now(); n = cnt; } }
-        void markEnd() { if (active) { t2 = std::chrono::steady_clock::now(); tp = t2; } }
-        enum { kEp = 7 }; double ep[kEp] = {};
-        void epi(int k) { if (active && k >= 0 && k < kEp) { const auto t = std::chrono::steady_clock::now(); ep[k] += std::chrono::duration<double, std::milli>(t - tp).count(); tp = t; } }
-        ~RagStat() {
-            if (!active) return;
-            static double pro = 0, loop = 0, epi = 0; static unsigned long calls = 0, cmds = 0, early = 0; static double phs[kPh] = {};
-            for (int k = 0; k < kPh; ++k) phs[k] += ph[k];
-            static double eps[kEp] = {};
-            for (int k = 0; k < kEp; ++k) eps[k] += ep[k];
-            static auto last = std::chrono::steady_clock::now();
-            const auto te = std::chrono::steady_clock::now();
-            auto ms = [](auto a, auto b){ return std::chrono::duration<double, std::milli>(b - a).count(); };
-            static double cpus = 0.0, walls = 0.0;   // [ragstat-cpu]
-            { timespec cpu1{}; if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu1) == 0)
-                cpus += std::chrono::duration<double, std::milli>(std::chrono::nanoseconds((cpu1.tv_sec - cpu0.tv_sec) * 1000000000ll + cpu1.tv_nsec - cpu0.tv_nsec)).count(); }
-            if (t1.time_since_epoch().count()) walls += ms(t0, te);
-            ++calls; cmds += n;
-            if (t1.time_since_epoch().count()) { pro += ms(t0, t1); if (t2.time_since_epoch().count()) { loop += ms(t1, t2); epi += ms(t2, te); } else loop += ms(t1, te); }
-            else { pro += ms(t0, te); ++early; }
-            if (std::chrono::duration<double>(te - last).count() >= 1.0) {
-                last = te;
-                std::fprintf(stderr, "[ragstat] calls/s=%lu early=%lu cmds/s=%lu | prologue %.1f ms/s loop %.1f ms/s epilogue %.1f ms/s | per call: pro %.1f us loop %.1f us epi %.1f us\n",
-                             calls, early, cmds, pro, loop, epi, calls ? pro * 1000.0 / calls : 0.0, calls ? loop * 1000.0 / calls : 0.0, calls ? epi * 1000.0 / calls : 0.0);
-                std::fprintf(stderr, "[ragstat-pro] ms/s: stage=%.1f swap=%.1f upsel=%.1f uploads=%.1f interp=%.1f census=%.1f views=%.1f concat=%.1f passes=%.1f latch=%.1f wshud=%.1f rest=%.1f\n",
-                             phs[0], phs[1], phs[2], phs[3], phs[4], phs[5], phs[6], phs[7], phs[8], phs[9], phs[10], phs[11]);
-                std::fprintf(stderr, "[ragstat-epi] ms/s: tail+endmode=%.1f texdiag+latch=%.1f dbpresent=%.1f outsel=%.1f diag=%.1f writeback=%.1f rest=%.1f\n",
-                             eps[0], eps[1], eps[2], eps[3], eps[4], eps[5], eps[6]);
-                std::fprintf(stderr, "[ragstat-cpu] wall %.1f ms/s, thread cpu %.1f ms/s (%.0f%%)\n", walls, cpus, walls > 0.0 ? 100.0 * cpus / walls : 0.0);
-                if (g_upN.load(std::memory_order_relaxed))
-                    std::fprintf(stderr, "[upstat] uploads=%lu bytes=%luKB (<=4KB %lu, <=64KB %lu, bigger %lu) fresh=%lu\n",
-                                 g_upN.exchange(0), g_upBytes.exchange(0) >> 10, g_upSmall.exchange(0), g_upMid.exchange(0), g_upBig.exchange(0),
-                                 g_upFresh.exchange(0));
-                cpus = 0.0; walls = 0.0;
-                pro = loop = epi = 0; calls = cmds = early = 0; for (int k = 0; k < kPh; ++k) phs[k] = 0; for (int k = 0; k < kEp; ++k) eps[k] = 0;
-            }
-        }
-    } ragStat;
 #if defined(__PS5__)
     ps5_gpu_stat_enter();   // [gpustat]
 #endif
@@ -7973,7 +7925,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
         }
         g_stageWrites = false;
     }
-    ragStat.phase(0);
     {   // [livesync] LIVE mode: after this frame's render completes (below), the barrier
         // pages are STAGED (present thread reads the FBOs, writes are captured, guest applies
         // them at swapFrame -- its own stream boundary). Nothing is flushed mid-stream any
@@ -8002,18 +7953,8 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
         if (!s_replay && s_ls && (!s_barBlockEnv || (loading && s_stageLoad)) && (s_bar2 || s_swo9))
         {
             uint32_t bpage = 0;
-            unsigned long dropped = 0;
             ++g_stageGen;
-            while (takeBarrierRequest(bpage)) { ++dropped; g_stageWant[bpage] = g_stageGen; }   // [stageondemand] remember who asked
-            {   // [stagereq] PS2X_RAGSTAT=1: how many barrier requests (pages a guest-side reader wanted flushed)
-                // arrive per second -- zero means no CPU consumer needs staged pages at all
-                static unsigned long s_tot = 0; static auto s_t = std::chrono::steady_clock::now();
-                s_tot += dropped;
-                const auto now = std::chrono::steady_clock::now();
-                if (RagStat::on() && std::chrono::duration<double>(now - s_t).count() >= 1.0)
-                { std::string pl; for (auto &kv : g_stageWant) { pl += ' '; pl += std::to_string(kv.first); }
-                  std::fprintf(stderr, "[stagereq] barrier requests/s=%lu wantPages=%zu [%s ]\n", s_tot, g_stageWant.size(), pl.c_str()); s_tot = 0; s_t = now; }
-            }
+            while (takeBarrierRequest(bpage)) { g_stageWant[bpage] = g_stageGen; }   // [stageondemand] remember who asked
             g_liveStageArmed = true;   // staged after the render below, once FBOs are current
         }
     }
@@ -8073,7 +8014,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
     } segSwapBack{this, cmds, m_chunkMode ? m_chunk : m_building, m_segMode, m_segMode && !m_chunkMode};
     struct PendingUp { uint64_t key = 0; std::vector<uint8_t> rgba; int w = 0, h = 0; int fmt = 0; int texScale = 1; float alphaScale = 1.0f; uint32_t gen = 0; };   // [uploadout] gen: [texclobber]
     static std::vector<PendingUp> s_ups;
-    ragStat.phase(1);
     std::vector<DrawCmd> prevCmds;
     std::vector<size_t> listStarts; // index into cmds where each published list begins (frame boundaries)
     std::vector<uint32_t> listGens;   // [groundshadow] generation per drained list
@@ -8135,7 +8075,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
         g_d3dFmvPub = false;   // reset per publish; set by the [fmvpresent] block below
         g_d3dMoviePresent = false;
 #endif
-        ragStat.phase(7);   // [ragstat] lambdas slot reused: list concat / m_ready
         g_curGen = (m_chunkMode || m_segMode || listGens.empty()) ? (g_publishGen + 1u) : listGens[0];   // [groundshadow] v10
         if (g_interpOn)
         {
@@ -8161,7 +8100,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
         // thread as pthread_mutex time). The bytes are swapped out here and swapped back after the
         // upload; a putTexture that lands in between sets needsUpload again and wins.
         s_ups.clear();
-        ragStat.phase(8);   // [ragstat] reorder slot reused: census passes + interp
         // [upqueue] renderAndGetTextureId runs once per CHUNK (thousands/sec); the full m_texCache
         // scan here was ~10%% of the loop's self-time (one hot flag-test branch in perf annotate).
         // Drain the queue putTexture feeds instead. PS2X_UPQUEUE=0 restores the scan; the TEXREUP
@@ -8601,7 +8539,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
         }
     }
 
-    ragStat.phase(2);
     ageRetiredTextures();   // [texrename]
     // [uploadout] GL uploads outside m_mtx, then hand the bytes back.
     auto glUploadOne = [&](PendingUp &u)   // [deferdec] also used mid-loop for a just-decoded texture
@@ -8819,7 +8756,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
     }
     // Interpolation: replace the command list with prev->cur lerped at the current
     // fraction. Done AFTER texture upload/eviction (which key off the real current frame).
-    ragStat.phase(3);
     if (g_interpOn && !prevCmds.empty() && interpT < 0.999f && prevCmds.size() && cmds.size())
     {
         buildInterpolated(prevCmds, cmds, interpT, g_interpScratch);
@@ -8972,7 +8908,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
     // ---- Classify framebuffers & pick the display buffer ----
     // A fbp that is both drawn-to AND sampled-as-a-texture is an offscreen render target.
     // The display buffer is the drawn-to fbp with the most coverage that ISN'T sampled.
-    ragStat.phase(4);
     // [cencache] Under blocking barriers this census ran over the WHOLE building list on every
     // segment render (~86 per fight frame x tens of thousands of commands): the single largest
     // GL-thread cost in the perf profile. The list only ever grows between segments of one
@@ -9044,7 +8979,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
     // painted 8-on/8-off vertical stripes across the whole frame with green and blue zeroed
     // (glColorMask can only mask whole channels).
     // Keyed on bit DEPTH, not psm equality: PSMCT32 and PSMCT24 are the same 32-bit surface.
-    ragStat.phase(5);
     std::unordered_map<uint32_t, uint8_t> primaryPsm;   // fbp -> psm of its largest-area view
     {
         std::unordered_map<uint32_t, double> best;
@@ -9417,7 +9351,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
                                                                                 : depthClearedLocal;
     // Apply per-draw depth state, flushing the pending batch first so the GL state change
     // takes effect between draws (raylib batches). No-op unless depth is enabled.
-    ragStat.phase(6);
     // [flushcoalesce] BT3 interleaves an opaque pass (blend off, write RGBA) with a blended one
     // (blend on, alpha write off) per primitive: measured 125k mask flips 15<->7 and 125k blend
     // flips 0<->17 over 65 frames, ~1,920 alternations a frame. Those are the SAME draws, and
@@ -9873,7 +9806,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
     // re-accumulate alpha layers (strobe). Clear the display FBO once up-front so each host
     // frame is a fresh composite. Render-target FBOs (sourceFbps) are NOT cleared -- the game
     // fills them once and reuses them, and they're not in every frame's command list.
-    ragStat.phase(7);
     if (g_interpOn && !s_atlas)
     {
         int dw, dh; fboSizeFor(displayFbp, dw, dh);
@@ -10271,7 +10203,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
     // Per list: which scene buffer (f0/f112) it predominantly draws. A frame COMPLETES at
     // the boundary where this switches buffers; latch a copy of the finished one there.
     static const bool s_latch = [](){ const char *v = std::getenv("PS2X_FRONTLATCH"); return !(v && v[0] == '0'); }();
-    ragStat.phase(8);
     std::vector<uint32_t> listSceneFbp;
     // [latchseg] A barrier segment render (m_segMode) is NOT a frame list: its predominant
     // scene buffer flips mid-frame (e.g. the Z-rebuild stripes into f0 while the scene is in
@@ -10492,7 +10423,6 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
     const bool segResume = m_segActive && reorderBuf.empty() &&
                            (m_segMode || nLists == 1) && m_segFrom <= DC.size();
     const size_t ciStart = (segResume && !m_chunkMode) ? m_segFrom : 0;   // [prerender] a chunk starts at its own 0
-    ragStat.phase(9);
     {   // PS2X_SEGDIAG=1: which command range does each pass actually draw? If the end-of-frame
         // pass falls back to ciStart=0 after segment renders already drew part of the list,
         // every blended command is drawn TWICE and the picture brightens -- which is exactly
@@ -10564,7 +10494,6 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
         if (x <= s4) return t3 + (x - s3) * (t4 - t3) / (s4 - s3);
         return t4 + (x - s4) * inv;
     };
-    ragStat.phase(10);
     // [wshud] Aspect-aware HUD: in true-widescreen the 3D scene is pre-squeezed by the
     // projection patch and un-squeezed at present; screen-space HUD sprites get no such
     // pre-squeeze and come out stretched. Squeeze them here, per sprite, anchored to the
@@ -10617,7 +10546,6 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
         }
     }
     const size_t ciEnd = std::min(DC.size(), m_stopAt);   // [deferdec] split point
-    ragStat.markLoop(ciEnd > ciStart ? ciEnd - ciStart : 0);
     // [drawbatch] A batched command carries triCount triangles that share every other field, so
     // the loop walks (command, triangle) PAIRS and hands the body exactly the per-triangle DrawCmd
     // it would have seen without batching -- every gate, census, cache and emit site below is
@@ -19532,7 +19460,6 @@ if (done.size() < 14 && !done.count(c.texKey))
         g_mcFadeReach = g_mcFadeExec = g_mcBodyExec = g_mcBlit = 0; g_mcBodyN = 0; g_mcDestMask = 0; g_mcSeqN = 0;
     }
     loopSplitMark(-1);   // [loopsplit]
-    ragStat.markEnd();
     {   // [tailflush] 2026-09-07: the per-command loop leaves its LAST batch pending in rlgl. In
         // segment mode endMode() flushes it, but on the once-per-frame path nothing did before the
         // writeback / display pick / present code ran, and that code rebinds framebuffers, so the
@@ -19646,7 +19573,6 @@ if (done.size() < 14 && !done.count(c.texKey))
     // PS2X_TEXDIAG: per-frame draw census -> pin WHY the battle is black in GPU. Logs how draws
     // to the display buffer resolve their texture (fromFbo / decoded / missing / untextured), and
     // whether the source FBOs actually exist. Cheap (no pixel readback), throttled.
-    ragStat.epi(0);
     {
         static const bool s_td = [](){ const char *v = std::getenv("PS2X_TEXDIAG"); return v && v[0] && v[0] != '0'; }();
         static int s_tn = 0;
@@ -19742,7 +19668,6 @@ if (done.size() < 14 && !done.count(c.texKey))
             }
         }
     }
-    ragStat.epi(1);
     {
         static const bool s_dbp = [](){ const char *v = std::getenv("PS2X_DBPRESENT"); return !(v && v[0] == '0'); }();
         if (s_dbp && !s_atlas)
@@ -19798,7 +19723,6 @@ if (done.size() < 14 && !done.count(c.texKey))
     // Present the display buffer's FBO (or, in atlas mode, the display slot within the atlas).
     unsigned int outId = 0;
     m_presentSrcX = 0; m_presentSrcY = 0;
-    ragStat.epi(2);
     {   // Staleness guard: with the SWOUTLINE bracket active the latch engaged once and then
         // FROZE (fight frames byte-identical; live: "arena flickering"). A latch that has not
         // recaptured within the last few presents is not a completed-frame source any more --
@@ -19853,7 +19777,6 @@ if (done.size() < 14 && !done.count(c.texKey))
     // (TEXTURE_FIXES.md fix 5 — conditional drawFBW!=dispFBW re-stride — was tried here
     // 2026-07-31 and reverted: broke rendering in testing, same as the blanket version.)
 
-    ragStat.epi(3);
     {   // [fboprobe] PS2X_FBOPROBE=1: is the HUD actually IN the display FBO at end of frame?
         // The splitscreen texture loss has the draws provably in the GS stream and every drop
         // counter at zero, and per-draw tracing proved too easy to get wrong (three filter bugs,
@@ -20337,7 +20260,6 @@ if (done.size() < 14 && !done.count(c.texKey))
     // Runs at end of frame on the render thread: the guest sees the bytes next frame, which is
     // the one-frame latency a PBO path would have anyway. Only pages that indexed draws actually
     // sampled from rendered memory are served -- measured as fbp224 (94%) and fbp112.
-    ragStat.epi(4);
     {
         static const bool s_wb = [](){ const char *v = std::getenv("PS2X_WRITEBACK"); return v && v[0] && v[0] != '0'; }();
         if (s_wb && !g_wbWanted.empty())
@@ -20464,7 +20386,6 @@ if (done.size() < 14 && !done.count(c.texKey))
     // downstream (the fbp224 mask, shadows, DoF) is built by reading fbp0's alpha as a PSMT8H
     // index through a CLUT, so if this is zero the whole chain is blank. Measured directly rather
     // than inferred from an older chaindiag line.
-    ragStat.epi(5);
     {
         static const bool s_ad = [](){ const char *v = std::getenv("PS2X_ALPHADIAG"); return v && v[0] && v[0] != '0'; }();
         // PS2X_ALPHADIAG=<N>: sample every N frames (default 120). A REPLAY renders only ~4
@@ -20581,7 +20502,6 @@ if (done.size() < 14 && !done.count(c.texKey))
         g_glHoistCmds.fetch_add(glHoistCmds, std::memory_order_relaxed);
         g_glHoistTris.fetch_add(glHoistTris, std::memory_order_relaxed);
     }
-    ragStat.epi(6);
     return outId;
 }
 

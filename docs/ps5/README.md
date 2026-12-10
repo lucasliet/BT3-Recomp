@@ -92,8 +92,8 @@ No PS5 o title boota o jogo direto (sem o front-end), numa janela fixa de 1920x1
 `boot.txt` e `logs/bt3.log` na própria pasta. A abertura usa o decodificador MPEG-2 do SDK preparado acima.
 O memory card fica em `savedata/` na pasta do title; preserve essa pasta ao reinstalar. Salvar,
 fechar o jogo e carregar depois foi confirmado no console. O touchpad funciona como Select;
-Select + Options abre o painel de configuração, cuja navegação por controle ainda precisa de
-validação no console.
+touchpad + Options abre o painel de configuração, conforme testado no console. A navegação
+pelas opções do painel ainda não foi confirmada.
 
 Há relatos de travamentos intermitentes no boot ou no carregamento e de uma sessão sem música;
 as causas ainda estão em investigação. Se acontecer, preserve `logs/bt3.log` antes de iniciar
