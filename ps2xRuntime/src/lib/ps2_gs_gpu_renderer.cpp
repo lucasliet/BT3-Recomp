@@ -13,10 +13,6 @@
 #include "runtime/ps2_seamvk.h"   // [standalone] seamvk::onSwap
 #include "runtime/ps2x_perf_status.h"   // [perf] the shared fps / frame-time / GPU-busy readout
 #include "runtime/ps2x_dueldump.h"   // [dueldump] texture-sample capture (PS2X_DUELDUMP=1)
-#if defined(__PS5__)
-#include "ps5_gpu_stat.h"   // [gpustat]
-#endif
-
 #include <cstdlib>
 #include <cstdio>
 #include <cmath>
@@ -659,77 +655,11 @@ namespace
         if (s_on) ps2xForgetTexId(id);
     }
 
-    // [loopsplit] flush sites per command class: loopSplitMark() names the class of the command
-    // the loop is on and flushBatch() counts the site, so a class's flushes name the state that
-    // forces them. Empty unless PS2X_LOOPSPLIT is on.
-    bool loopSplitOn();
-    void loopSplitCountFlush(int line);
-    int g_lsFlushClass = -1;
-    std::map<int, unsigned long> g_lsFlushSites[8];
-
-    // [flushcensus] PS2X_FLUSHCENSUS=1: WHICH state change is forcing the GL batch flush?
-    // Splitscreen fights issue ~2,722 draw calls/frame with ~2,689 flushes -- 98.8%, i.e. no
-    // batching at all -- and `present` is 9.2 ms/frame of real (uncap-proof) work. Counting flushes
-    // by source line names the thrashing state instead of guessing at it. Off by default; when off
-    // this is one predicted branch on a static bool.
-    static std::unordered_map<int, unsigned long> g_flushHist;
-    static std::unordered_map<unsigned, unsigned long> g_maskTrans, g_blendTrans;   // [flushcensus] prev<<16|next
-    static bool flushCensusOn()
-    { static const bool v = [](){ const char *e = std::getenv("PS2X_FLUSHCENSUS"); return e && e[0] && e[0] != '0'; }(); return v; }
-    static inline void flushBatch(int line)
+    static inline void flushBatch(int)
     {
-        loopSplitCountFlush(line);   // [loopsplit]
-        if (flushCensusOn())
-        {
-            ++g_flushHist[line];
-            // [flushcensus-periodic] a driven run ends by SIGTERM, so the exit-time dump never happens: also print the
-            // top sites every 10 s (in-fight seconds are what matter; the dump resets nothing).
-            static auto s_last = std::chrono::steady_clock::now(); static unsigned long s_n = 0ul;
-            if ((++s_n & 1023ul) == 0ul)
-            {
-                const auto now = std::chrono::steady_clock::now();
-                if (std::chrono::duration<double>(now - s_last).count() >= 10.0)
-                {
-                    s_last = now;
-                    std::vector<std::pair<int, unsigned long>> v(g_flushHist.begin(), g_flushHist.end());
-                    std::sort(v.begin(), v.end(), [](auto &a, auto &b){ return a.second > b.second; });
-                    unsigned long tot = 0; for (auto &kv : v) tot += kv.second;
-                    std::fprintf(stderr, "[flushcensus-live] %lu flushes so far, top:", tot);
-                    for (size_t i = 0; i < v.size() && i < 12; ++i) std::fprintf(stderr, " L%d=%lu(%.0f%%)", v[i].first, v[i].second, 100.0 * v[i].second / (double)tot);
-                    std::fprintf(stderr, "\n");
-                }
-            }
-        }
         bt3rlDrawRenderBatchActive();
         ps2x::gfx::GsGlFlush();   // [gsgl] flush our batcher too when PS2X_GSBACKEND=gl
     }
-    struct FlushCensusDump
-    {
-        ~FlushCensusDump()
-        {
-            if (!flushCensusOn() || g_flushHist.empty()) return;
-            std::vector<std::pair<int, unsigned long>> v(g_flushHist.begin(), g_flushHist.end());
-            std::sort(v.begin(), v.end(), [](auto &a, auto &b){ return a.second > b.second; });
-            unsigned long tot = 0; for (auto &kv : v) tot += kv.second;
-            std::fprintf(stderr, "[flushcensus] %lu batch flushes total, top sources:\n", tot);
-            for (size_t i = 0; i < v.size() && i < 20; ++i)
-                std::fprintf(stderr, "[flushcensus]   ps2_gs_gpu_renderer.cpp:%-6d %9lu  %5.1f%%\n",
-                             v[i].first, v[i].second, 100.0 * v[i].second / (double)tot);
-            auto dump2 = [](const char *name, std::unordered_map<unsigned, unsigned long> &m)
-            {
-                std::vector<std::pair<unsigned, unsigned long>> t(m.begin(), m.end());
-                std::sort(t.begin(), t.end(), [](auto &a, auto &b){ return a.second > b.second; });
-                unsigned long s2 = 0; for (auto &kv : t) s2 += kv.second;
-                for (size_t i = 0; i < t.size() && i < 8; ++i)
-                    std::fprintf(stderr, "[flushcensus]   %s %6d -> %-6d %9lu  %5.1f%%\n", name,
-                                 (int)(short)(t[i].first >> 16), (int)(short)(t[i].first & 0xFFFF),
-                                 t[i].second, 100.0 * t[i].second / (double)(s2 ? s2 : 1));
-            };
-            dump2("mask ", g_maskTrans);
-            dump2("blend", g_blendTrans);
-        }
-    };
-    static FlushCensusDump g_flushCensusDump;
     void ps2xApplyTexFilter(bt3Texture2D &t, bool bilinear)
     {
         const bool s_on = GsGpuRenderer::bilinearEnabled();   // [uitoggles]
@@ -2412,92 +2342,6 @@ namespace
     }
 }
 extern "C" { extern unsigned long long g_rlglBatchFlushes; extern double g_rlglFlushNs; }
-// [loopsplit] PS2X_LOOPSPLIT=1: CPU wall time of the per-command replay loop per command CLASS, with the
-// share spent inside rlgl flushes. The console has no sampling profiler, and [ragstat] only says the loop
-// as a whole is saturated.
-namespace
-{
-    enum { LS_XFER = 0, LS_DECAL, LS_EFFECT_TRI, LS_EFFECT_SPR, LS_GEOM_RUN, LS_GEOM_ONE, LS_COMP, LS_HUD, LS_N };
-    const char *kLsName[LS_N] = {"transfer", "decal", "effectTri", "effectSpr", "geomRun", "geomOne", "composite", "hud2d"};
-    struct LoopSplitClass { double ms; double flushMs; unsigned long cmds; unsigned long flushes; };
-    LoopSplitClass g_lsAcc[LS_N] = {};
-    int g_lsOpen = -1;
-    std::chrono::steady_clock::time_point g_lsT0;
-    double g_lsFlushNs0 = 0.0;
-    unsigned long long g_lsFlushes0 = 0ull;
-
-    /** @return true when PS2X_LOOPSPLIT is set to a non-zero value. */
-    bool loopSplitOn() { static const bool s = [](){ const char *v = std::getenv("PS2X_LOOPSPLIT"); return v && v[0] && v[0] != '0'; }(); return s; }
-
-    /**
-     * Classifies a draw command for the [loopsplit] report.
-     * @param c the command about to run in the replay loop
-     * @return one of the LS_* classes
-     */
-    int loopSplitClassOf(const GsGpuRenderer::DrawCmd &c)
-    {
-        if (c.isTransfer || c.isVramBlit || c.isDecode) return LS_XFER;
-        if (c.srcTbp0 == 10752u && c.srcPsm == 1u) return LS_DECAL;
-        if (c.destFbp != 0u && c.destFbp != 112u) return c.isTriangle ? LS_EFFECT_TRI : LS_EFFECT_SPR;
-        if (c.isTriangle && c.fst == 0u) return c.triCount > 1u ? LS_GEOM_RUN : LS_GEOM_ONE;
-        if (!c.isTriangle && c.sh >= 400) return LS_COMP;
-        return LS_HUD;
-    }
-
-    /** Prints and resets the per-class totals once a second, with each class's three busiest flush sites. */
-    void loopSplitReport()
-    {
-        static auto last = std::chrono::steady_clock::now();
-        const auto now = std::chrono::steady_clock::now();
-        const double dt = std::chrono::duration<double>(now - last).count();
-        if (dt < 1.0) return;
-        last = now;
-        std::fprintf(stderr, "[loopsplit] per s (ms/flush_ms/cmds/flushes):");
-        for (int i = 0; i < LS_N; ++i)
-        {
-            const LoopSplitClass &a = g_lsAcc[i];
-            if (a.cmds) std::fprintf(stderr, " %s %.1f/%.1f/%.0f/%.0f", kLsName[i], a.ms / dt, a.flushMs / dt, a.cmds / dt, a.flushes / dt);
-            if (!g_lsFlushSites[i].empty())
-            {
-                std::vector<std::pair<int, unsigned long>> sites(g_lsFlushSites[i].begin(), g_lsFlushSites[i].end());
-                std::sort(sites.begin(), sites.end(), [](auto &x, auto &y){ return y.second < x.second; });
-                std::fprintf(stderr, " %s@", kLsName[i]);
-                for (size_t k = 0; k < sites.size() && k < 3; ++k) std::fprintf(stderr, "%sL%d=%lu", k ? "+" : "", sites[k].first, sites[k].second);
-                g_lsFlushSites[i].clear();
-            }
-            g_lsAcc[i] = LoopSplitClass{};
-        }
-        std::fprintf(stderr, "\n");
-    }
-
-    /** Counts a flush at `line` against the class of the command the replay loop is on; nothing when the switch is off. */
-    void loopSplitCountFlush(int line)
-    {
-        if (g_lsFlushClass < 0 || !loopSplitOn()) return;
-        ++g_lsFlushSites[g_lsFlushClass][line];
-    }
-
-    /**
-     * Closes the time span of the previous command and opens one for the next.
-     * @param cls class of the command starting now, or -1 when the loop is over
-     */
-    void loopSplitMark(int cls)
-    {
-        if (!loopSplitOn()) return;
-        g_lsFlushClass = cls;
-        const auto now = std::chrono::steady_clock::now();
-        if (g_lsOpen >= 0)
-        {
-            LoopSplitClass &a = g_lsAcc[g_lsOpen];
-            a.ms += std::chrono::duration<double, std::milli>(now - g_lsT0).count();
-            a.flushMs += (g_rlglFlushNs - g_lsFlushNs0) / 1.0e6;
-            a.flushes += (unsigned long)(g_rlglBatchFlushes - g_lsFlushes0);
-            ++a.cmds;
-        }
-        g_lsOpen = cls; g_lsT0 = now; g_lsFlushNs0 = g_rlglFlushNs; g_lsFlushes0 = g_rlglBatchFlushes;
-        if (cls < 0) loopSplitReport();
-    }
-}
 // [gputime] GL_TIME_ELAPSED around every renderAndGetTextureId call: the GPU's own execution
 // time for the frame's draw list, independent of how long the CPU took to submit it. A user log
 // then shows directly whether a machine is GPU-bound (gpu_ms per game frame vs the 33 ms
@@ -7877,9 +7721,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
             else if (t2.time_since_epoch().count()) g_rsC += ms(t2, te);   // segment renders return before the post section
         }
     } secStat(m_segMode);
-#if defined(__PS5__)
-    ps5_gpu_stat_enter();   // [gpustat]
-#endif
     ensureGl(fbWidth, fbHeight);
     struct GpuTimeScope { GpuTimeScope() { gpuTimeBegin(); } ~GpuTimeScope() { gpuTimeEnd(); } } _gpuTimeScope;   // [gputime]
     if (g_liveStageArmed)
@@ -9387,7 +9228,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
                        | ((fbmsk & 0x00FF0000u) == 0x00FF0000u ? 0 : 4)
                        | ((fbmsk & 0xFF000000u) == 0xFF000000u ? 0 : 8);
         if (want == curMask) return;
-        if (flushCensusOn()) ++g_maskTrans[((unsigned)(curMask & 0xFFFF) << 16) | (unsigned)(want & 0xFFFF)];
         if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; }   // [flushcoalesce]
         glColorMask((want & 1) ? 1 : 0, (want & 2) ? 1 : 0, (want & 4) ? 1 : 0, (want & 8) ? 1 : 0);
         ps2x::gfx::GsGlColorMask((want & 1) != 0, (want & 2) != 0, (want & 4) != 0, (want & 8) != 0);   // [gsgl]
@@ -10006,12 +9846,6 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
         const int fbaNow = (s_fbaOn && bc.fba) ? 1 : 0;
         if (want == curBlendOn && (want == 0 || (eq == curBlendEq && fixNow == curBlendFix
                                                  && fbaNow == curBlendFba))) return;
-        if (flushCensusOn())
-        {
-            const unsigned pk = ((unsigned)(curBlendOn & 0xF) << 4) | (unsigned)(curBlendEq & 0xF);
-            const unsigned nk = ((unsigned)(want & 0xF) << 4) | (unsigned)(eq & 0xF);
-            ++g_blendTrans[(pk << 16) | nk];
-        }
         if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; }   // [flushcoalesce]
         if (want)
         {
@@ -10601,7 +10435,6 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
         const uint32_t dispRealFbp = s_atlas ? dispTargetFbp : realFbpFor(dispTargetFbp);
         const int dispSlot = (dispRealFbp == 0u) ? 0 : (dispRealFbp == 112u) ? 1 : -1;
         if (ti == 0u && !DC[ci].isDecode && !gatedHud && dispSlot >= 0) ++g_dispWriteGen[dispSlot];
-        if (ti == 0u) loopSplitMark(loopSplitClassOf(DC[ci]));   // [loopsplit]
         if (ti == 0u)
         {   // [hudtrace] stage 0: a HUD-class command entered the loop body
             extern unsigned long g_hudTrace[3]; extern bool ps2xHudTraceOn(); extern bool g_hudTraceCur;
@@ -19459,7 +19292,6 @@ if (done.size() < 14 && !done.count(c.texKey))
         std::fprintf(stderr, "| vramblits=%lu\n", g_mcBlit);
         g_mcFadeReach = g_mcFadeExec = g_mcBodyExec = g_mcBlit = 0; g_mcBodyN = 0; g_mcDestMask = 0; g_mcSeqN = 0;
     }
-    loopSplitMark(-1);   // [loopsplit]
     {   // [tailflush] 2026-09-07: the per-command loop leaves its LAST batch pending in rlgl. In
         // segment mode endMode() flushes it, but on the once-per-frame path nothing did before the
         // writeback / display pick / present code ran, and that code rebinds framebuffers, so the

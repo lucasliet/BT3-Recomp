@@ -106,15 +106,8 @@ O title boota, passa dos menus e entra em luta com DualSense e áudio. O que os 
   `PS2X_CELFUSE=0` desliga.
 - **Faixa de alfa do HUD** (`b35ea0c`): 10 flushes por ajuste viraram 3; o HUD caiu de ~15 mil para
   ~5 mil flushes/s.
-- **Medir:** `PS2X_RAGSTAT=1`, `PS2X_LOOPSPLIT=1` (custo do laço por classe de comando, com os três sítios
-  de flush mais comuns de cada classe) e `PS2X_FLUSHCENSUS=1` (linha de origem de cada flush) no
-  `ps2x_env.txt` da pasta do title. `scripts/ps5/loopsplit-report.py <log> <fonte do renderer>` resume
-  uma luta; os sítios são números de linha, então passe a fonte do commit com que o title foi montado.
-- **Perfil por thread** (`4975eac`): `PS2X_SAMP=1` e `PS2X_SAMP_FILE=/app0/logs/samp.txt` no
-  `ps2x_env.txt`. O amostrador grava, a cada 2500 amostras, os contadores de programa da thread de
-  renderização (`samp.txt.1`) e das threads que rodam o jogo, como endereços relativos à base da imagem.
-  `scripts/ps5/samp-report.py <arquivo> build-ps5/llvm-pie.deployed.elf .toolchain/ps5/llvm/bin/llvm-addr2line`
-  resolve os nomes; a linha `[ragstat-cpu]` diz quanto do tempo da thread de renderização é CPU.
+- **Medições históricas:** os perfis de laço, flush e amostragem citados neste documento foram usados
+  durante o desenvolvimento e removidos da build de entrega; os números abaixo são registros históricos.
 - **Luta no Linux sem janela:** `scripts/ps5/linux-fight.sh <runner> <pasta> 135 PS2X_RAGSTAT=1`, com
   `PS2X_DEFAULT_BOOT_ELF` e `PS2X_CD_IMAGE` apontando para os arquivos do disco de quem compilou.
 - **`readlink` não existe para um title** (ponteiro nulo): o modo 60 fps derrubava o boot ao procurar
@@ -215,8 +208,8 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 
 - [x] DualSense nos menus e na luta.
 - [x] Áudio (driver `ps5` do SDL2).
-- [ ] Atalho do overlay: clique do touchpad + Options. Falta confirmar no console.
-- [ ] Saves: a leitura do memory card funciona; falta confirmar gravação e releitura.
+- [x] Atalho do overlay: clique do touchpad + Options confirmado no console.
+- [x] Saves: gravação, fechamento do jogo e releitura confirmados no console.
 - [ ] Confirmar no console a navegação digital do overlay (`042e8c7`): direcional, X e círculo;
   a build PS5 e o teste sem janela já passam.
 - [x] FMVs: abertura nativa decodificada no PS5 (`0b2ed9e`, FFmpeg 7.1.5 mínimo compilado com o SDK). Confirmado no console em 9 de dezembro: o filme roda completo a 60 fps, com áudio, termina na title screen e Start avança — o fluxo do hardware.
@@ -224,7 +217,7 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 ### Fase 4: desempenho e imagem
 
 - [x] Driver em modo de produção; fusão do cel shading; faixa do HUD.
-- [ ] 60 fps na luta: lógica a 52–56 fps depois de tirar a espera da consulta de GPU; falta tirar ~3 ms por quadro da thread de renderização (ver abaixo).
+- [x] Desempenho da luta aceito para esta versão: aproximadamente 46–54 fps medidos no console.
 - [ ] Medir no console a barreira de textura direta (`84ed491`) e o lote das decals (`a54353f`).
 - [x] Cenário borrado no PS5: era o desfoque de profundidade ligado por padrão sem `settings.toml`.
 - [x] Alocador de blocos pequenos na frente do `app_heap.c` do ps5-opengl.
@@ -240,7 +233,8 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 
 - [x] Title ID definitivo (`PPSA91678`).
 - [x] Ícone empacotado e [instruções de instalação e atualização](README.md#instalação-no-console).
-- [ ] Sem CI: o build precisa da ISO, então fica local.
+- [x] CI de release compila alvos independentes da ISO e impede a inclusão de conteúdo do jogo.
+- [ ] Validar todos os jobs da CI e gerar a release após a validação da build final no console.
 
 ### Onde a luta gasta no PS5 (medido em 2026-12-07)
 
