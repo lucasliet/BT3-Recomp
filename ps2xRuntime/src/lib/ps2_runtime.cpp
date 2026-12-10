@@ -1,7 +1,5 @@
 #include "ps2_waitprof.h"   // [waitprof]
 #include "runtime/ps2_guestprof.h"
-#include "runtime/boot_stall_report.h"
-#include "runtime/ps2x_sampler.h"
 #include "runtime/ps2_fiber.h"   // [fibers]
 #include <deque>
 #include "runtime/ps2_netplay.h"
@@ -5300,7 +5298,6 @@ thread_local uint32_t g_schedLastPc = 0, g_schedLastRa = 0;   // [schedwhy] per 
 extern std::atomic<uint32_t> g_bt3StateLive; // defined below; [eeround2] gate
 void PS2Runtime::dispatchLoop(uint8_t *rdram, R5900Context *ctx)
 {
-    if (ps2x_sampler::g_on.load(std::memory_order_relaxed)) ps2x_sampler::attach(2);   // [samp] a thread running guest code
     // [statesync] runtime-owned (a synced peer adopts them with the scheduler state)
     Ps2xSchedExtra &schedExtra = schedExtraFor(g_schedIsGuest ? g_schedTid : 1);
     uint32_t &lastPc = schedExtra.lastPc; lastPc = std::numeric_limits<uint32_t>::max();
@@ -6205,27 +6202,6 @@ void PS2Runtime::schedBeginBlock(int tid)
 // holds the token, who is parked, since when and where, and what each waited-for object holds. Asked for
 // through the drop box (`threads`), so a game that stopped progressing can be described while it is
 // still stopped. The two halves are printed under separate locks: a thread entering SleepThread holds
-// [bootwatch] Same thread dump as the drop box, triggered from the host when the game stops
-// progressing (BootStallWatch), preceded by the sound handshake the loader waits on. The guest RAM
-// is flat, so the handshake words are read directly instead of through the address-checked helper.
-void PS2Runtime::dumpBootStall(uint64_t swaps)
-{
-    extern std::atomic<uint64_t> g_cdLoadReads;
-    const auto stall = static_cast<ps2x::BootStallWatch::Stall>(m_bootStallKind.load(std::memory_order_relaxed));
-    const uint32_t seconds = m_bootStallSeconds.load(std::memory_order_relaxed);
-    ps2x::SoundHandshake handshake{};
-    if (const uint8_t *rdram = m_boundRdram)
-        handshake = ps2x::readSoundHandshake(
-            const_cast<uint8_t *>(rdram), [](void *context, uint32_t address) -> const uint8_t * {
-                return static_cast<const uint8_t *>(context) + address;
-            });
-    char line[320];
-    ps2x::formatBootStall(line, sizeof line, stall, seconds, (uint32_t)(m_cpuContext.pc & 0x1FFFFFFFu), swaps,
-                          g_cdLoadReads.load(std::memory_order_relaxed), handshake);
-    std::fprintf(stderr, "%s", line);
-    dumpGuestThreads();
-}
-
 // its kernel record's mutex while it takes the scheduler's, never the other way round.
 void PS2Runtime::dumpGuestThreads()
 {
@@ -9378,55 +9354,16 @@ void PS2Runtime::run()
             static uint64_t s_lastSwaps = 0u;
             static std::chrono::steady_clock::time_point s_fpsT = std::chrono::steady_clock::now();
             ++s_fpsFrames;
-            // Wall-clock sample of the MAIN thread's PC (m_cpuContext.pc): shows where
-            // the main loop actually spends TIME (incl. blocked in a syscall), immune
-            // to side-thread branch-count pollution. Confirms the real fps gate.
-            static std::unordered_map<uint32_t, uint32_t> s_mainPcHist;
-            s_mainPcHist[m_cpuContext.pc & 0xFFFFFFF0u]++;
             auto nowT = std::chrono::steady_clock::now();
             double dt = std::chrono::duration<double>(nowT - s_fpsT).count();
             if (dt >= 1.0)
             {
-                uint32_t t1 = 0, n1 = 0, t2 = 0, n2 = 0, tot = 0;
-                for (auto &kv : s_mainPcHist) { tot += kv.second;
-                    if (kv.second > n1) { t2=t1;n2=n1; n1=kv.second; t1=kv.first; }
-                    else if (kv.second > n2) { n2=kv.second; t2=kv.first; } }
-                // [logstream] fprintf, NOT std::cerr. The runtime redirects stderr to
-                // <deploy>/logs/bt3.log with freopen() at boot, and on this toolchain the
-                // std::cerr stream does not follow it: every fprintf(stderr) line lands in the log and
-                // every std::cerr line is lost. That made this always-on perf line -- and 118 other
-                // diagnostics -- invisible, which is very likely why the "GPU usage disagrees" report
-                // was never diagnosable from a log. Compose into a string and hand it to the C stream
-                // that is known to reach the file.
-                {
-                    char hot[128];
-                    std::snprintf(hot, sizeof hot, "[main] hot=0x%X %u%% 2nd=0x%X %u%% (samples=%u)",
-                                  t1, tot ? (100u * n1 / tot) : 0u, t2, tot ? (100u * n2 / tot) : 0u, tot);
-                    std::fprintf(stderr, "%s\n", hot);
-                }
-                s_mainPcHist.clear();
                 uint64_t prims = g_rasterPrimCount.load(std::memory_order_relaxed);
                 uint64_t pix = g_rasterPixelCount.load(std::memory_order_relaxed);
                 uint64_t swaps = g_displaySwapCounter.load(std::memory_order_relaxed);
                 extern std::atomic<uint64_t> g_bt3FrameCount;
                 static uint64_t s_lastGameFrames = 0u;
                 uint64_t gameFrames = g_bt3FrameCount.load(std::memory_order_relaxed);
-                {   // [bootwatch] Fires from the host on either console stall: the guest parked before its
-                    // first frame, or the loader spinning while the disc queue is idle (see BootStallWatch).
-                    extern std::atomic<uint64_t> g_cdLoadReads;
-                    // The game's top-level state (bt3StateName in game_overrides.cpp): 1 = BOOT, 6 = LOADING.
-                    // Both console stalls were captured in one of them; from MAIN_MENU on an idle disc is normal.
-                    const uint32_t gameState = g_bt3StateLive.load(std::memory_order_relaxed);
-                    static ps2x::BootStallWatch s_bootWatch;
-                    const auto stall = s_bootWatch.note(swaps, gameFrames, g_cdLoadReads.load(std::memory_order_relaxed),
-                                                        gameState == 1u || gameState == 6u);
-                    if (stall != ps2x::BootStallWatch::Stall::None)
-                    {
-                        m_bootStallKind.store(static_cast<uint32_t>(stall), std::memory_order_relaxed);
-                        m_bootStallSeconds.store(s_bootWatch.elapsed(), std::memory_order_relaxed);
-                        dumpBootStall(swaps);
-                    }
-                }
                 extern std::atomic<uint64_t> g_guestBusyNs, g_guestBusyFrames, g_guestWallNs;
                 static uint64_t s_lastBusyNs = 0, s_lastBusyFrames = 0, s_lastWallNs = 0;
                 const uint64_t bn = g_guestBusyNs.load(std::memory_order_relaxed), bf = g_guestBusyFrames.load(std::memory_order_relaxed);
@@ -9467,12 +9404,10 @@ void PS2Runtime::run()
                 // [perf] The stutter percentiles are the diagnostic bugs 4 and 5 need, but they are
                 // noise on a line that prints unconditionally, so they ride the existing opt-in gate.
                 static const bool s_frameProf = [](){ const char *v = std::getenv("PS2X_FRAMEPROF"); return !(v && v[0] && v[0] == '0'); }();
-                // [logstream] fprintf, NOT std::cerr -- see the note on the [main] line above. This is
+                // [logstream] fprintf, NOT std::cerr: the console redirects stderr to the log. This is
                 // the whole always-on perf readout, and it was reaching nobody.
                 {
                     std::ostringstream o;
-                    if (ps2xLogLevel() >= 1)   // [loglevel] OFF means silent
-                    if (ps2x_sampler::g_on.load(std::memory_order_relaxed)) ps2x_sampler::dump();   // [samp] once per second
                     o << "[fps] GAME=" << (double)((gameFrames - s_lastGameFrames) / dt)
                       << " gframe=" << g_bt3FrameCount.load(std::memory_order_relaxed)   // [dumpkey] the game frame at this line: maps a replay's shots/dumps to the game's own counter
                       << " guest_ms=" << guestMs

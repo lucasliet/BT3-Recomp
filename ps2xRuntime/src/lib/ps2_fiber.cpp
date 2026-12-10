@@ -291,7 +291,7 @@ const void *ps2xFiberUContext(const Ps2xFiber *f)
 
 size_t ps2xFiberSnapshotSize(const Ps2xFiber *f)
 {
-#if defined(PS2X_FIBER_UCTX) || defined(PS2X_FIBER_ASM)
+#if (defined(PS2X_FIBER_UCTX) && defined(__linux__)) || defined(PS2X_FIBER_ASM)
     const uint8_t *base = nullptr;
     const size_t live = ps2xFiberLiveStack(f, &base);
     if (!f || f->entry || !base) return 0;
@@ -303,7 +303,7 @@ size_t ps2xFiberSnapshotSize(const Ps2xFiber *f)
 
 bool ps2xFiberSnapshot(const Ps2xFiber *f, void *buf, size_t size)
 {
-#if defined(PS2X_FIBER_UCTX) || defined(PS2X_FIBER_ASM)
+#if (defined(PS2X_FIBER_UCTX) && defined(__linux__)) || defined(PS2X_FIBER_ASM)
     const uint8_t *base = nullptr;
     const size_t live = ps2xFiberLiveStack(f, &base);
     if (!f || f->entry || !base || !buf || size < sizeof(Ps2xFiberSavedCtx) + sizeof(uint64_t) + live) return false;
@@ -332,7 +332,7 @@ bool ps2xFiberRestore(Ps2xFiber *f, const void *buf, size_t size)
     f->ctx = ctx;
     std::memcpy(f->stack + f->stackSize - n, i, n);
     return true;
-#elif defined(PS2X_FIBER_UCTX)
+#elif defined(PS2X_FIBER_UCTX) && defined(__linux__)
     if (!f || f->entry || !f->stack || !buf || size < sizeof(ucontext_t) + sizeof(uint64_t)) return false;
     const uint8_t *i = static_cast<const uint8_t *>(buf);
     ucontext_t ctx; std::memcpy(&ctx, i, sizeof ctx);       i += sizeof ctx;

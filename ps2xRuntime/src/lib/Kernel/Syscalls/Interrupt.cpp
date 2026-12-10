@@ -37,7 +37,6 @@ namespace ps2_syscalls
         uint32_t g_enabled_intc_mask = 0xFFFFFFFFu;
         uint32_t g_enabled_dmac_mask = 0xFFFFFFFFu;
         std::atomic<uint64_t> g_vsync_tick_counter{0u};
-        std::atomic<uint64_t> g_lastTickWallMs{0u};   // [irqwatch] wall time of the last delivered tick
         VSyncFlagRegistration g_vsync_registration{};
     }
 
@@ -323,27 +322,6 @@ namespace ps2_syscalls
         }
     }
 
-    // [irqwatch] Where the interrupt worker is, for the watchdog: the last dispatch it entered
-    // and whether it is still inside one. When a hang leaves the guest parked in sceGsSyncV
-    // (console, intermittent), the worker is stuck inside whatever handler never returned; the
-    // watchdog prints this instead of only "no ticks".
-    static std::atomic<int> g_irqWatchLastCause{-1};
-    static std::atomic<uint32_t> g_irqWatchLastHandler{0u};
-    static std::atomic<bool> g_irqWatchInDispatch{false};
-
-    uint64_t irqWatchDispatchEnter(int cause, uint32_t handlerPc)
-    {
-        g_irqWatchLastCause.store(cause, std::memory_order_relaxed);
-        g_irqWatchLastHandler.store(handlerPc, std::memory_order_relaxed);
-        g_irqWatchInDispatch.store(true, std::memory_order_relaxed);
-        return g_vsync_tick_counter.load(std::memory_order_relaxed);
-    }
-
-    void irqWatchDispatchExit()
-    {
-        g_irqWatchInDispatch.store(false, std::memory_order_relaxed);
-    }
-
     static uint64_t signalVSyncFlag(uint8_t *rdram, PS2Runtime *runtime)
     {
         VSyncFlagRegistration reg{};
@@ -353,11 +331,6 @@ namespace ps2_syscalls
             reg = g_vsync_registration;
             tickValue = ++g_vsync_tick_counter;
         }
-        g_lastTickWallMs.store((uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
-                                    std::chrono::steady_clock::now().time_since_epoch())
-                                    .count(),
-                                std::memory_order_relaxed);
-
         g_vsync_cv.notify_all();
         ps2xSchedSignal();   // [fibers] the vsync waiters' predicate just moved
         updateGsCsrFieldForVSync(runtime, tickValue);
@@ -510,23 +483,11 @@ namespace ps2_syscalls
                 runtime->memory().gs().csr.fetch_xor(0x2000ull);
         }
         const uint64_t tickValue = signalVSyncFlag(rdram, runtime);
-        {   // [irqwatch]
-            irqWatchDispatchEnter(-2, 0u);
-            ps2_stubs::dispatchGsSyncVCallback(rdram, runtime, tickValue);
-            irqWatchDispatchExit();
-        }
-        {   // [irqwatch]
-            irqWatchDispatchEnter((int)kIntcVblankStart, 0u);
-            dispatchIntcHandlersForCause(rdram, runtime, kIntcVblankStart);
-            irqWatchDispatchExit();
-        }
+        ps2_stubs::dispatchGsSyncVCallback(rdram, runtime, tickValue);
+        dispatchIntcHandlersForCause(rdram, runtime, kIntcVblankStart);
         if (!ps2xFrameStepOn())   // [rollback] stepped: every fiber is parked, the order is fixed without a sleep
             std::this_thread::sleep_for(std::chrono::microseconds(500));
-        {   // [irqwatch]
-            irqWatchDispatchEnter((int)kIntcVblankEnd, 0u);
-            dispatchIntcHandlersForCause(rdram, runtime, kIntcVblankEnd);
-            irqWatchDispatchExit();
-        }
+        dispatchIntcHandlersForCause(rdram, runtime, kIntcVblankEnd);
         // Drive EE timer interrupts (Timer0-3, INTC causes 9-12). Games use
         // these as periodic ticks for service threads (sound, timer-delay loops);
         // the runtime pumps them here. Firing only ONCE per vblank (60Hz) paces
@@ -542,9 +503,7 @@ namespace ps2_syscalls
             for (uint32_t timerCause = 9u; timerCause <= 12u; ++timerCause)
             {
                 runtime->memory().raiseEeTimerInterruptFlag(timerCause);
-                irqWatchDispatchEnter((int)timerCause, 0u);
                 dispatchIntcHandlersForCause(rdram, runtime, timerCause);
-                irqWatchDispatchExit();
             }
         // NOTE: BT3 CD read-completion is now driven inline from the
         // read-poll (game_overrides.cpp bt3CdReadStatePoll), which is
@@ -559,34 +518,6 @@ namespace ps2_syscalls
         g_currentThreadId = -1;   // handlers identify as the interrupt context, as on the worker
         interruptTick(rdram, runtime);
         g_currentThreadId = saved;
-    }
-
-    // [irqwatch] Watches the interrupt worker from outside it: when the guest parks in a vsync
-    // wait and the worker never delivers another tick (the intermittent console hang), the log
-    // dies with everything else. This thread survives and reports where the worker was last seen.
-    static void irqWatchdogMain(PS2Runtime *runtime)
-    {
-        using clock = std::chrono::steady_clock;
-        while (runtime != nullptr && !runtime->isStopRequested())
-        {
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            if (ps2xFrameStepOn()) continue;
-            const uint64_t lastTick = g_lastTickWallMs.load(std::memory_order_relaxed);
-            if (lastTick == 0u) continue;
-            const uint64_t nowMs = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
-                                       clock::now().time_since_epoch()).count();
-            if (nowMs - lastTick < 1500u) continue;
-
-            const int cause = g_irqWatchLastCause.load(std::memory_order_relaxed);
-            const uint32_t handler = g_irqWatchLastHandler.load(std::memory_order_relaxed);
-            const bool inDispatch = g_irqWatchInDispatch.load(std::memory_order_relaxed);
-            std::fprintf(stderr,
-                         "[irqwatch] no vsync tick for %llu ms; worker %s dispatch cause=%d handler=0x%x"
-                         " | guest threads:\n",
-                         (unsigned long long)(nowMs - lastTick), inDispatch ? "stuck inside" : "idle outside",
-                         cause, (unsigned)handler);
-            runtime->dumpGuestThreads();
-        }
     }
 
     static void interruptWorkerMain(uint8_t *rdram, PS2Runtime *runtime)
@@ -646,16 +577,9 @@ namespace ps2_syscalls
 
         g_irq_worker_stop.store(false, std::memory_order_release);
         g_irq_worker_running.store(true, std::memory_order_release);
-        static const bool s_watchdog = []()
-        {
-            const char *v = std::getenv("PS2X_IRQWATCH");
-            return v ? (v[0] && v[0] != '0') : true;   // default on: it only prints when ticks stop
-        }();
         try
         {
             std::thread(interruptWorkerMain, rdram, runtime).detach();
-            if (s_watchdog)
-                std::thread(irqWatchdogMain, runtime).detach();
         }
         catch (...)
         {
