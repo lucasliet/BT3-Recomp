@@ -1,5 +1,6 @@
 #include "ps2_waitprof.h"   // [waitprof]
 #include "runtime/ps2_guestprof.h"
+#include "runtime/boot_stall_report.h"
 #include "runtime/ps2x_sampler.h"
 #include "runtime/ps2_fiber.h"   // [fibers]
 #include <deque>
@@ -6204,6 +6205,27 @@ void PS2Runtime::schedBeginBlock(int tid)
 // holds the token, who is parked, since when and where, and what each waited-for object holds. Asked for
 // through the drop box (`threads`), so a game that stopped progressing can be described while it is
 // still stopped. The two halves are printed under separate locks: a thread entering SleepThread holds
+// [bootwatch] Same thread dump as the drop box, triggered from the host when the game stops
+// progressing (BootStallWatch), preceded by the sound handshake the loader waits on. The guest RAM
+// is flat, so the handshake words are read directly instead of through the address-checked helper.
+void PS2Runtime::dumpBootStall(uint64_t swaps)
+{
+    extern std::atomic<uint64_t> g_cdLoadReads;
+    const auto stall = static_cast<ps2x::BootStallWatch::Stall>(m_bootStallKind.load(std::memory_order_relaxed));
+    const uint32_t seconds = m_bootStallSeconds.load(std::memory_order_relaxed);
+    ps2x::SoundHandshake handshake{};
+    if (const uint8_t *rdram = m_boundRdram)
+        handshake = ps2x::readSoundHandshake(
+            const_cast<uint8_t *>(rdram), [](void *context, uint32_t address) -> const uint8_t * {
+                return static_cast<const uint8_t *>(context) + address;
+            });
+    char line[320];
+    ps2x::formatBootStall(line, sizeof line, stall, seconds, (uint32_t)(m_cpuContext.pc & 0x1FFFFFFFu), swaps,
+                          g_cdLoadReads.load(std::memory_order_relaxed), handshake);
+    std::fprintf(stderr, "%s", line);
+    dumpGuestThreads();
+}
+
 // its kernel record's mutex while it takes the scheduler's, never the other way round.
 void PS2Runtime::dumpGuestThreads()
 {
@@ -9389,30 +9411,21 @@ void PS2Runtime::run()
                 extern std::atomic<uint64_t> g_bt3FrameCount;
                 static uint64_t s_lastGameFrames = 0u;
                 uint64_t gameFrames = g_bt3FrameCount.load(std::memory_order_relaxed);
-                {   // [bootwatch] The present loop keeps running when the guest parks in SleepThread or
-                    // sceGsSyncV, so it can capture the guest scheduler without needing a frame boundary
-                    // (notify.request is only polled once per frame). Cap the dumps per session.
-                    static const bool s_on = [](){ const char *v = std::getenv("PS2X_BOOTWATCH"); return !(v && v[0] == '0'); }();
-                    static uint32_t s_noProgress = 0u;
-                    static uint32_t s_dumps = 0u;
-                    static uint64_t s_prevSwaps = 0u, s_prevFrames = 0u;
-                    if (s_on && (swaps != s_prevSwaps || gameFrames != s_prevFrames))
+                {   // [bootwatch] Fires from the host on either console stall: the guest parked before its
+                    // first frame, or the loader spinning while the disc queue is idle (see BootStallWatch).
+                    extern std::atomic<uint64_t> g_cdLoadReads;
+                    // The game's top-level state (bt3StateName in game_overrides.cpp): 1 = BOOT, 6 = LOADING.
+                    // Both console stalls were captured in one of them; from MAIN_MENU on an idle disc is normal.
+                    const uint32_t gameState = g_bt3StateLive.load(std::memory_order_relaxed);
+                    static ps2x::BootStallWatch s_bootWatch;
+                    const auto stall = s_bootWatch.note(swaps, gameFrames, g_cdLoadReads.load(std::memory_order_relaxed),
+                                                        gameState == 1u || gameState == 6u);
+                    if (stall != ps2x::BootStallWatch::Stall::None)
                     {
-                        s_noProgress = 0u;
+                        m_bootStallKind.store(static_cast<uint32_t>(stall), std::memory_order_relaxed);
+                        m_bootStallSeconds.store(s_bootWatch.elapsed(), std::memory_order_relaxed);
+                        dumpBootStall(swaps);
                     }
-                    else if (s_on)
-                    {
-                        ++s_noProgress;
-                        if ((s_noProgress == 8u || s_noProgress == 16u || s_noProgress == 24u) && s_dumps < 3u)
-                        {
-                            ++s_dumps;
-                            std::fprintf(stderr, "[bootwatch] no guest progress for %u s (pc=0x%x, swaps=%llu); dumping guest threads\n",
-                                         s_noProgress, (unsigned)(m_cpuContext.pc & 0x1FFFFFFFu), (unsigned long long)swaps);
-                            dumpGuestThreads();
-                        }
-                    }
-                    s_prevSwaps = swaps;
-                    s_prevFrames = gameFrames;
                 }
                 extern std::atomic<uint64_t> g_guestBusyNs, g_guestBusyFrames, g_guestWallNs;
                 static uint64_t s_lastBusyNs = 0, s_lastBusyFrames = 0, s_lastWallNs = 0;

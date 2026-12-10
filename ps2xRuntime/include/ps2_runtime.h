@@ -695,6 +695,8 @@ public:
     void schedYield(int tid);             // hand token to next runnable, then re-acquire
     void schedBeginBlock(int tid);        // hand off token + mark blocked (caller waits, then schedAcquire)
     void dumpGuestThreads();              // [thrdump] scheduler slots and the kernel's sync objects, to the log
+    void dumpBootStall(uint64_t swaps);   // [bootwatch] host-triggered stall dump
+    std::atomic<uint32_t> m_bootStallKind{0u}, m_bootStallSeconds{0u};   // [bootwatch] what the last dump describes
 
     // [fibers] PS2X_FIBERS=1 (requires PS2X_SCHED): run guest threads as fibers on ONE host
     // thread so the host owns the frame boundary -- the prerequisite for rollback's
