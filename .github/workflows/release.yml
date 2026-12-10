@@ -104,7 +104,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .toolchain/ps5
-          key: ps5-toolchain-${{ hashFiles('scripts/ps5/packages.lock', 'scripts/ps5/setup-toolchain.sh', 'scripts/ps5/build-gl-sdk.sh') }}
+          key: ps5-toolchain-${{ hashFiles('scripts/ps5/packages.lock', 'scripts/ps5/setup-toolchain.sh', 'scripts/ps5/build-gl-sdk.sh', 'scripts/ps5/build-mpeg2-sdk.sh') }}
       - name: Set up the PS5 toolchain
         if: steps.ps5-toolchain.outputs.cache-hit != 'true'
         run: |
@@ -113,6 +113,8 @@ jobs:
       - name: Refresh the cached PS5 toolchain
         if: steps.ps5-toolchain.outputs.cache-hit == 'true'
         run: scripts/ps5/setup-toolchain.sh --offline
+      - name: Build the PS5 MPEG-2 SDK
+        run: bash scripts/ps5/build-mpeg2-sdk.sh
       - name: Configure
         run: scripts/ps5/configure.sh
       - name: Build the PS5 runtime
@@ -120,6 +122,7 @@ jobs:
         run: |
           source .toolchain/ps5/env.sh
           cmake --build build-ps5 --target ps2_runtime -j "$(nproc)"
+          ninja -C build-ps5 -t commands ps2_runtime | grep 'PS2X_PS5_MPEG2=1.*Stubs/MPEG.cpp' > /dev/null
 
   release:
     name: Publish draft release

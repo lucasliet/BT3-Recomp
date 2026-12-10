@@ -15,4 +15,5 @@ cmake -S "$ROOT" -B "$ROOT/build-ps5" -GNinja \
     -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/toolchains/PS5.cmake" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+    -DPS2X_PS5_MPEG2_PREFIX="$ROOT/.toolchain/ps5/ffmpeg-mpeg2-sdk" \
     "$@"

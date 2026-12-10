@@ -146,6 +146,7 @@ O title boota, passa dos menus e entra em luta com DualSense e áudio. O que os 
 # uma vez
 scripts/ps5/setup-toolchain.sh
 source .toolchain/ps5/env.sh && scripts/ps5/build-gl-sdk.sh   # ou copie .toolchain/ps5 do BattleShip-Remix
+bash scripts/ps5/build-mpeg2-sdk.sh
 
 # código do jogo (fase 0) e title
 ./scripts/build-linux.sh /caminho/bt3-usa.iso
@@ -162,8 +163,8 @@ Copiar `.toolchain/ps5` do BattleShip-Remix funciona (mesmo `packages.lock`): ro
 
 O title lê os dados de `/app0/data`, em um de dois formatos (`ps5_boot_env.c`):
 
-1. `data/SLUS_216.78` + `data/game.iso`: o que o `stage-game-data.sh` monta. São dois arquivos, o
-   caminho testado no PC, e o envio por FTP é rápido.
+1. `data/SLUS_216.78`, `data/BIN/DBZP.BIN` e `data/game.iso`: o que o `stage-game-data.sh` monta.
+   São arquivos extraídos ou copiados da ISO do jogador.
 2. `data/Modules/BOOT` e o resto da pasta que o instalador do front-end de PC cria. Tem precedência
    se existir. Serve para texture pack e mods de arquivo, mas são milhares de arquivos por FTP.
 

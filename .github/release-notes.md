@@ -1,34 +1,55 @@
-## Highlights
+## BT3-Recomp para PS5
 
-- 
+Port nativo experimental de *Dragon Ball Z: Budokai Tenkaichi 3* para PS5 com jailbreak.
+O jogo inicia diretamente no console, com suporte a DualSense, áudio e memory card.
 
-## Install
+**Nenhum jogo, ISO ou executável recompilado é distribuído nesta release.** O executável
+contém código gerado a partir do disco do próprio jogador e precisa ser compilado localmente.
+É necessária uma imagem da versão americana **SLUS-21678**.
 
-No game binary and no game data are included, and none ever will be: the game's code is recompiled from
-**your own** *Dragon Ball Z: Budokai Tenkaichi 3* USA disc image (SLUS-21678) on your machine, so a prebuilt
-game would contain the game itself. Download the source code of this release (below, or
-`git clone --branch <tag> https://github.com/lucasliet/BT3-Recomp`) and build it with your ISO.
+### Compilar no Linux
 
-**Linux:** `./scripts/build-linux.sh --iso /path/to/bt3-usa.iso`. To build a folder that also runs on
-Ubuntu 22.04 and 24.04, use `./scripts/build-linux-portable.sh /path/to/bt3-usa.iso` (needs Docker or Podman).
+Use um computador Linux x86-64 com as dependências descritas no
+[guia do PS5](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md).
+Baixe o código-fonte desta release e, na raiz do repositório, execute:
 
-**Windows:** in PowerShell, `.\scripts\install-deps-windows.ps1`, then
-`.\scripts\build-windows.ps1 -Iso "C:\path\to\bt3-usa.iso"`.
+```sh
+uv run --no-project python games/bt3/setup.py /caminho/para/bt3-usa.iso --gen-only
+scripts/ps5/setup-toolchain.sh
+scripts/ps5/build-gl-sdk.sh
+bash scripts/ps5/build-mpeg2-sdk.sh
+scripts/ps5/configure.sh
+cmake --build build-ps5 --target ps2x_ps5_title -j "$(nproc)"
+scripts/ps5/stage-game-data.sh /caminho/para/bt3-usa.iso
+```
 
-**macOS (experimental):** `brew install cmake ninja pkg-config ffmpeg`, then
-`./scripts/build-macos.sh --iso /path/to/bt3-usa.iso`.
+O último comando prepara `dist/ps5/PPSA91678/`, incluindo a ISO em
+`data/game.iso` e os arquivos necessários extraídos do disco. Não compartilhe essa
+pasta: ela contém o jogo.
 
-**PlayStation 5 (homebrew):** needs a jailbroken PS5 and a Linux x86-64 PC to build. Generate the game code
-with `python3 games/bt3/setup.py /path/to/bt3-usa.iso --gen-only`, then prepare the toolchain with
-`scripts/ps5/setup-toolchain.sh` and `scripts/ps5/build-gl-sdk.sh`, build with `scripts/ps5/configure.sh` and
-`cmake --build build-ps5 --target ps2x_ps5_title`, add the game data with
-`scripts/ps5/stage-game-data.sh /path/to/bt3-usa.iso`, and copy `dist/ps5/PPSA91678/` to `/data/homebrew/`.
-See [docs/ps5/README.md](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md).
+### Instalar no PS5
 
-The README has the requirements and every build option.
+Com FTP e ShadowMountPlus ativos, feche completamente o jogo no console e execute:
 
-## What this release checks
+```sh
+scripts/ps5/deploy.sh <ip-do-ps5> dist/ps5/PPSA91678
+```
 
-Before the draft is created, the recompiler, the analyzer and the runtime are compiled for Linux, Windows,
-macOS and PS5, and the tagged tree is checked for game content. The game itself is only ever compiled on the
-player's machine.
+Os arquivos vão para `/data/homebrew/PPSA91678/`; a ISO fica em
+`/data/homebrew/PPSA91678/data/game.iso`. O script solicita um rescan ao
+ShadowMountPlus. Aguarde e abra **BT3 Recomp** na seção de jogos.
+
+Para atualizar apenas o executável, sem reenviar a ISO:
+
+```sh
+scripts/ps5/deploy.sh --eboot-only <ip-do-ps5> dist/ps5/PPSA91678
+```
+
+Consulte o [guia do PS5](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md)
+para requisitos, controles e limitações. Travamentos intermitentes no boot ou carregamento
+e uma falha ocasional de música ainda estão em investigação.
+
+### Verificações da release
+
+O CI verifica o código sem conteúdo do jogo e compila as ferramentas e o runtime nas
+plataformas suportadas. O title completo depende da ISO e deve ser compilado localmente.

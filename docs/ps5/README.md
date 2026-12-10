@@ -28,6 +28,7 @@ mandar PRs para lá.
 | `cmake/ps5/PS5Runtime.cmake` | Compila os shims PS5, lista os `--wrap`, o title ID provisório e o alvo `ps2x_ps5_title` | Novo |
 | `scripts/ps5/setup-toolchain.sh`, `packages.lock` | Baixa SDK v0.42, LLVM 18.1.8 e os repositórios fixados em `.toolchain/ps5` | BattleShip-Remix, igual |
 | `scripts/ps5/build-gl-sdk.sh` | Compila o ps5-opengl (Mesa) e o SDL2 do PS5 | BattleShip-Remix, igual |
+| `scripts/ps5/build-mpeg2-sdk.sh` | Compila o FFmpeg mínimo para a abertura MPEG-2 no PS5 | Novo |
 | `scripts/ps5/ps5-clang`, `ps5-clang++` | Wrappers do compilador; acham `.toolchain/ps5` sozinhos | BattleShip-Remix, adaptados |
 | `scripts/ps5/native-app-stage.sh` | Transforma o `.o` em pasta de title (`eboot.bin`, `sce_sys`); gera os stubs de init de `thread_local` e preserva a `data/` | BattleShip-Remix, adaptado |
 | `scripts/ps5/stage-game-data.sh` | Põe o `SLUS_216.78` e a ISO do usuário na pasta do title montado | Novo |
@@ -43,19 +44,34 @@ Opção nova no desktop: `PS2X_ENABLE_FFMPEG` (padrão `ON`, nada muda no build 
 
 O title nativo abre menus e lutas, com áudio e DualSense. O alvo `ps2x_ps5_title`
 monta `dist/ps5/PPSA91678`, com o executável, os metadados e o ícone de 512×512.
-A luta medida em 9 de dezembro ficou em 46–51 fps. O objetivo de 60 fps e a
-investigação do carregamento intermitente estão em [plano-console.md](plano-console.md).
+A luta mais recente medida no console ficou em aproximadamente 46–54 fps; esse desempenho foi
+aceito para a versão atual. A investigação do carregamento intermitente está em
+[plano-console.md](plano-console.md).
 
 ## Instalação no console
 
-Prepare o toolchain e gere o código a partir da sua ISO NTSC-U conforme
-o [guia de build](plano-console.md#como-montar-e-instalar). Deixe o BT3 fechado e
-confirme que o FTP do console e o ShadowMountPlus estão ativos. Na raiz do repositório:
+Use um PS5 com jailbreak, FTP e ShadowMountPlus, além de um PC Linux x86-64 com as dependências
+do [toolchain](#pré-requisitos-do-toolchain) e as dependências de build de PC em
+[`games/bt3/README.md`](../../games/bt3/README.md). É necessária sua própria ISO americana
+**SLUS-21678**. Ela pode estar em qualquer caminho acessível no PC: informe esse caminho nos
+comandos abaixo. O repositório e as releases não incluem dados do jogo.
+
+Na raiz do repositório, gere o código do jogo e prepare os SDKs:
+
+```sh
+uv run --no-project python games/bt3/setup.py /caminho/bt3-usa.iso --gen-only
+scripts/ps5/setup-toolchain.sh
+scripts/ps5/build-gl-sdk.sh
+bash scripts/ps5/build-mpeg2-sdk.sh
+```
+
+Deixe o BT3 fechado completamente no console e confirme que o FTP e o ShadowMountPlus estão ativos.
+Compile o title, prepare os dados e envie:
 
 ```sh
 scripts/ps5/configure.sh
 cmake --build build-ps5 --target ps2x_ps5_title -j 16
-scripts/ps5/stage-game-data.sh /caminho/bt3-usa.iso      # ELF + ISO em dist/ps5/PPSA91678/data
+scripts/ps5/stage-game-data.sh /caminho/bt3-usa.iso
 scripts/ps5/deploy.sh <ip-do-ps5> dist/ps5/PPSA91678
 ```
 
@@ -64,12 +80,25 @@ O envio termina com um pedido de rescan ao ShadowMountPlus. Aguarde o rescan e a
 logo após uma atualização, confirme o rescan antes de reinstalar: um `eboot.bin` presente
 via FTP não comprova que o launcher já releu o title.
 
+O title fica em `/data/homebrew/PPSA91678/`, com a ISO em `data/game.iso`, o ELF em
+`data/SLUS_216.78` e o overlay em `data/BIN/DBZP.BIN`. O executável e esses arquivos contêm
+conteúdo do seu disco: não os publique nem compartilhe.
+
 Para atualizar só o executável de uma instalação existente, use
 `scripts/ps5/deploy.sh --eboot-only <ip-do-ps5> dist/ps5/PPSA91678`. O script envia o
 arquivo temporário antes da troca e solicita o mesmo rescan, sem reenviar a ISO.
 
-No PS5 o title boota o jogo direto (sem o front-end), numa janela fixa de 1920x1080, grava
-`boot.txt` e `logs/bt3.log` na própria pasta e pula a abertura, porque não há decodificador de vídeo.
+No PS5 o title boota o jogo direto (sem o front-end), numa janela fixa de 1920x1080, e grava
+`boot.txt` e `logs/bt3.log` na própria pasta. A abertura usa o decodificador MPEG-2 do SDK preparado acima.
+O memory card fica em `savedata/` na pasta do title; preserve essa pasta ao reinstalar. Salvar,
+fechar o jogo e carregar depois foi confirmado no console. O touchpad funciona como Select;
+Select + Options abre o painel de configuração, cuja navegação por controle ainda precisa de
+validação no console.
+
+Há relatos de travamentos intermitentes no boot ou no carregamento e de uma sessão sem música;
+as causas ainda estão em investigação. Se acontecer, preserve `logs/bt3.log` antes de iniciar
+outra sessão; use `scripts/ps5/fetch-log.sh <ip-do-ps5> /data/homebrew/PPSA91678/logs/bt3.log`
+para buscá-lo.
 
 Para testar no PC o que o console usa:
 
