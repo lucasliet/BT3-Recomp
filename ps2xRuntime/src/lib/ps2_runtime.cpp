@@ -9389,6 +9389,31 @@ void PS2Runtime::run()
                 extern std::atomic<uint64_t> g_bt3FrameCount;
                 static uint64_t s_lastGameFrames = 0u;
                 uint64_t gameFrames = g_bt3FrameCount.load(std::memory_order_relaxed);
+                {   // [bootwatch] The present loop keeps running when the guest parks in SleepThread or
+                    // sceGsSyncV, so it can capture the guest scheduler without needing a frame boundary
+                    // (notify.request is only polled once per frame). Cap the dumps per session.
+                    static const bool s_on = [](){ const char *v = std::getenv("PS2X_BOOTWATCH"); return !(v && v[0] == '0'); }();
+                    static uint32_t s_noProgress = 0u;
+                    static uint32_t s_dumps = 0u;
+                    static uint64_t s_prevSwaps = 0u, s_prevFrames = 0u;
+                    if (s_on && (swaps != s_prevSwaps || gameFrames != s_prevFrames))
+                    {
+                        s_noProgress = 0u;
+                    }
+                    else if (s_on)
+                    {
+                        ++s_noProgress;
+                        if ((s_noProgress == 8u || s_noProgress == 16u || s_noProgress == 24u) && s_dumps < 3u)
+                        {
+                            ++s_dumps;
+                            std::fprintf(stderr, "[bootwatch] no guest progress for %u s (pc=0x%x, swaps=%llu); dumping guest threads\n",
+                                         s_noProgress, (unsigned)(m_cpuContext.pc & 0x1FFFFFFFu), (unsigned long long)swaps);
+                            dumpGuestThreads();
+                        }
+                    }
+                    s_prevSwaps = swaps;
+                    s_prevFrames = gameFrames;
+                }
                 extern std::atomic<uint64_t> g_guestBusyNs, g_guestBusyFrames, g_guestWallNs;
                 static uint64_t s_lastBusyNs = 0, s_lastBusyFrames = 0, s_lastWallNs = 0;
                 const uint64_t bn = g_guestBusyNs.load(std::memory_order_relaxed), bf = g_guestBusyFrames.load(std::memory_order_relaxed);
