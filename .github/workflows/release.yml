@@ -86,8 +86,21 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Install build deps
-        run: brew install cmake ninja pkg-config ffmpeg
+      - name: Build FFmpeg libraries for Intel macOS
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fL --retry 3 -o ffmpeg.tar.xz https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz
+          echo "de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f  ffmpeg.tar.xz" | shasum -a 256 -c -
+          tar -xJf ffmpeg.tar.xz
+          builtin cd ffmpeg-7.1.5
+          ./configure --prefix="$RUNNER_TEMP/ffmpeg" \
+            --disable-programs --disable-doc --disable-autodetect --disable-network \
+            --disable-avdevice --disable-avfilter --disable-everything --disable-x86asm \
+            --enable-decoder=mpeg2video --enable-parser=mpegvideo \
+            --enable-demuxer=mpegps --enable-protocol=file
+          make -j "$(sysctl -n hw.ncpu)"
+          make install
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
       - name: Configure
         run: cmake -S . -B build -GNinja -DCMAKE_BUILD_TYPE=Release
       - name: Build the disc-independent targets
