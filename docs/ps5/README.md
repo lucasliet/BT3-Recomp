@@ -46,6 +46,12 @@ scripts/ps5/deploy.sh "$PS5" dist/ps5/PPSA91678
 If you use different ports, append the FTP port followed by the ShadowMountPlus API
 port. The script uploads the executable last and requests a rescan. Wait for the scan
 to finish, then select **BT3 Recomp** from Games.
+If the first launch fails with `0x80940033`, request another scan and wait for it
+to finish before trying again. This resolved the error during a clean install.
+
+```sh
+curl -fsS -X POST "http://$PS5:10101/api/v1/scan" -H 'Content-Type: application/json' -d '{}'
+```
 
 ### File locations
 
@@ -64,8 +70,11 @@ All paths below are relative to `/data/homebrew/PPSA91678/` on the console.
 
 ### Tested configuration
 
-To match the console tests, use FTP to add or update these lines in
-`/data/homebrew/PPSA91678/ps2x_env.txt`, then restart the game. The first line changes
+**Start with the defaults.** A clean install reached the opening movie, created a save
+and ran a COM vs COM battle without `ps2x_env.txt`. No settings file is required.
+
+An earlier test used the optional overrides below. To reproduce that test, use FTP
+to edit `/data/homebrew/PPSA91678/ps2x_env.txt`, then restart the game. The first line changes
 sound synchronization. The others disable optional diagnostics. Leave `PS2X_MCLOG`
 empty: even `0` enables memory card logging.
 
@@ -88,7 +97,8 @@ PS2X_GIFLOCKSTAT=0
 | D-pad / X / Circle | Navigate / select / leave an adjustment |
 
 If the game pauses when you close settings, choose **Continue Battle**.
-Save using the game's memory card menu. On the next launch, wait for **Load successful**
+On first launch, choose **New Game**, then **Yes** to create a save on memory card slot 1.
+Wait for **Save successful**. On the next launch, wait for **Load successful**
 and choose **Continue**.
 
 ## Update an existing installation

@@ -236,6 +236,9 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 - [x] CI de release compila alvos independentes da ISO e impede a inclusão de conteúdo do jogo.
 - [x] [CI manual](https://github.com/lucasliet/BT3-Recomp/actions/runs/48662099302): quatro builds e verificação de conteúdo.
 - [x] PS5 (`440f5f1`): leitura do save, abertura, menu, carregamento e lutas 1P vs COM e COM vs COM.
+- [x] Clean install (`v0.1.0`): removed the old title directory and deployed without overrides.
+  Verified New Game, save creation, COM vs COM, settings and Continue after a full restart.
+  The first launch returned `0x80940033`; a second ShadowMountPlus scan resolved it.
 - [ ] Conferir o rascunho gerado pela CI da tag antes da publicação.
 
 ### Onde a luta gasta no PS5 (medido em 2026-12-07)

@@ -33,6 +33,8 @@ The scripts prepare `dist/ps5/PPSA91678/` and upload it to `/data/homebrew/PPSA9
 The ISO goes to `data/game.iso` automatically, alongside `data/SLUS_216.78` and
 `data/BIN/DBZP.BIN`. Wait for ShadowMountPlus to rescan, then open **BT3 Recomp**
 from Games. Press **Options** for Start and **touchpad + Options** for settings.
+No `ps2x_env.txt` is required. On first launch, choose **New Game** and **Yes**
+to create a save on memory card slot 1.
 
 ### Updates and known issues
 
@@ -43,7 +45,8 @@ the game and run:
 scripts/ps5/deploy.sh --eboot-only "$PS5" dist/ps5/PPSA91678
 ```
 
-Console tests covered save loading, the opening movie, settings navigation, 1P vs COM
-and COM vs COM. Boot or loading can occasionally stall, and music was missing in one
+On a clean PS5 install with default settings, we verified the opening movie, save
+creation and loading after a restart, the settings overlay and a COM vs COM battle. Earlier tests also covered
+1P vs COM. Boot or loading can occasionally stall, and music was missing in one
 session. See the [PS5 guide](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md#tested-configuration)
 for the tested audio settings and troubleshooting steps.
