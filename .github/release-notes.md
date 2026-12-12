@@ -1,60 +1,49 @@
-## BT3-Recomp para PS5
+## BT3-Recomp for PS5
 
-Port nativo experimental de *Dragon Ball Z: Budokai Tenkaichi 3* para PS5 com jailbreak.
-O jogo inicia diretamente no console, com suporte a DualSense, áudio e memory card.
+This experimental native port of *Dragon Ball Z: Budokai Tenkaichi 3* runs directly
+from the PS5 Games screen. It supports DualSense, audio, memory card saves and the
+opening movie.
 
-**Nenhum jogo, ISO ou executável recompilado é distribuído nesta release.** O executável
-contém código gerado a partir do disco do próprio jogador e precisa ser compilado localmente.
-É necessária uma imagem da versão americana **SLUS-21678**.
+**Source code only.** The PS5 executable contains code generated from your disc.
+You must build it locally using your own US PS2 ISO (**SLUS-21678**). No `eboot.bin`,
+ISO or extracted game files are included.
 
-### Compilar no Linux
+### Build and install
 
-Use um computador Linux x86-64 com as dependências descritas no
-[guia do PS5](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md).
-Baixe o código-fonte desta release e, na raiz do repositório, execute:
+1. Prepare a Linux x86-64 PC with the [build dependencies](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md#requirements).
+   Start FTP and ShadowMountPlus on your jailbroken PS5.
+2. Download and extract the source archive. Open a terminal in the project root.
+3. Replace the example ISO path and PS5 address below. Close the game completely
+   before deploying.
 
 ```sh
-uv run --no-project python games/bt3/setup.py /caminho/para/bt3-usa.iso --gen-only
+ISO="/path/to/bt3-usa.iso"
+PS5="192.168.1.50"
+uv run --no-project python games/bt3/setup.py "$ISO" --gen-only
 scripts/ps5/setup-toolchain.sh
 scripts/ps5/build-gl-sdk.sh
 bash scripts/ps5/build-mpeg2-sdk.sh
 scripts/ps5/configure.sh
 cmake --build build-ps5 --target ps2x_ps5_title -j "$(nproc)"
-scripts/ps5/stage-game-data.sh /caminho/para/bt3-usa.iso
+scripts/ps5/stage-game-data.sh "$ISO"
+scripts/ps5/deploy.sh "$PS5" dist/ps5/PPSA91678
 ```
 
-O último comando prepara `dist/ps5/PPSA91678/`, incluindo a ISO em
-`data/game.iso` e os arquivos necessários extraídos do disco. Não compartilhe essa
-pasta: ela contém o jogo.
+The scripts prepare `dist/ps5/PPSA91678/` and upload it to `/data/homebrew/PPSA91678/`.
+The ISO goes to `data/game.iso` automatically, alongside `data/SLUS_216.78` and
+`data/BIN/DBZP.BIN`. Wait for ShadowMountPlus to rescan, then open **BT3 Recomp**
+from Games. Press **Options** for Start and **touchpad + Options** for settings.
 
-### Instalar no PS5
+### Updates and known issues
 
-Com FTP e ShadowMountPlus ativos, feche completamente o jogo no console e execute:
+Back up `savedata/` before reinstalling. To update only a rebuilt executable, close
+the game and run:
 
 ```sh
-scripts/ps5/deploy.sh <ip-do-ps5> dist/ps5/PPSA91678
+scripts/ps5/deploy.sh --eboot-only "$PS5" dist/ps5/PPSA91678
 ```
 
-Os arquivos vão para `/data/homebrew/PPSA91678/`; a ISO fica em
-`/data/homebrew/PPSA91678/data/game.iso`. O script solicita um rescan ao
-ShadowMountPlus. Aguarde e abra **BT3 Recomp** na seção de jogos. Preserve a pasta
-`savedata/` ao reinstalar. O [guia do PS5](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md)
-inclui a configuração de áudio e diagnóstico usada nos testes.
-
-Para atualizar apenas o executável, sem reenviar a ISO:
-
-```sh
-scripts/ps5/deploy.sh --eboot-only <ip-do-ps5> dist/ps5/PPSA91678
-```
-
-Consulte o [guia do PS5](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md)
-para requisitos, controles e limitações. Travamentos intermitentes no boot ou carregamento
-e uma falha ocasional de música ainda estão em investigação.
-
-### Verificações da release
-
-No PS5, foram verificados o carregamento do save, a abertura, a navegação no painel
-de configuração e as lutas 1P vs COM e COM vs COM.
-
-A CI verifica o código sem conteúdo do jogo e compila as ferramentas e o runtime nas
-plataformas suportadas. O title completo depende da ISO e deve ser compilado localmente.
+Console tests covered save loading, the opening movie, settings navigation, 1P vs COM
+and COM vs COM. Boot or loading can occasionally stall, and music was missing in one
+session. See the [PS5 guide](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md#tested-configuration)
+for the tested audio settings and troubleshooting steps.

@@ -1,104 +1,73 @@
-# BT3-Recomp no PS5
+# BT3-Recomp: PS5 installation guide
 
-Port do *Dragon Ball Z: Budokai Tenkaichi 3 Recompiled* para PS5 com jailbreak, como title nativo
-(`eboot.bin`), reaproveitando a camada PS5 do [BattleShip-Remix](https://github.com/lucasliet/BattleShip-remix).
+## Requirements
 
-Este repositório partiu do [z3xox/BT3-Recomp](https://github.com/z3xox/BT3-Recomp) no commit `e22a34b`
-(2026-10-01). Ele é só o ponto de partida: não há plano de manter sincronia com o upstream nem de
-mandar PRs para lá.
+- A jailbroken PS5 with FTP (default port `2121`) and ShadowMountPlus (API port `10101`)
+  reachable from the build PC. Allow space for the game data (about 2.9 GB), executable and saves.
+- Your own US PS2 ISO, **SLUS-21678**. Other regional executables do not match the function map.
+- Linux x86-64 with SSE4.1, a C++20 compiler, CMake 3.21 or newer, Ninja, Make, Git,
+  `curl`, `unzip`, `xz`, `bsdtar` and [uv](https://docs.astral.sh/uv/).
+  The host build also needs the [PC build dependencies](../../games/bt3/README.md#requirements).
+  Install `bsdtar` even if you already have 7-Zip: the staging script uses it directly.
 
-## Documentos
+## Build on Linux
 
-- [plano-viabilidade.md](plano-viabilidade.md): análise de viabilidade, o que aproveita do BattleShip,
-  o que falta construir, fases e riscos. Escrito antes da decisão acima, então a mitigação
-  "propor o target PS5 upstream" da tabela de riscos não vale mais: as mudanças continuam
-  isoladas em arquivos `ps5_*`, mas ficam aqui.
-- [plano-console.md](plano-console.md): **comece por aqui.** Estado atual, como montar e instalar o
-  title, o roteiro do primeiro boot no console, próximos passos e estimativa refeita.
-- [CHECKLIST.md](CHECKLIST.md): passos das fases 0 e 1 (fechadas).
-- [fase1-resultado.md](fase1-resultado.md): o que o spike sem a ISO encontrou e corrigiu.
-
-## O que já está no repositório
-
-| Caminho | O que é | Origem |
-|---|---|---|
-| `cmake/toolchains/PS5.cmake` | Toolchain CMake (`CMAKE_SYSTEM_NAME PS5`, clang 18 do SDK, link relocável) | BattleShip-Remix, sem mudança de lógica |
-| `cmake/platforms/Platform/PS5.cmake` | Regras da plataforma: executável vira um `.o` relocável | BattleShip-Remix, igual |
-| `cmake/ps5/PS5Options.cmake` | Desliga no PS5: recompiler e analyzer (ferramentas de host), sccache, paraLLEl-GS, seamvk, FFmpeg, instalador libarchive, probes | Novo |
-| `cmake/ps5/PS5Runtime.cmake` | Compila os shims PS5, lista os `--wrap`, o title ID provisório e o alvo `ps2x_ps5_title` | Novo |
-| `scripts/ps5/setup-toolchain.sh`, `packages.lock` | Baixa SDK v0.42, LLVM 18.1.8 e os repositórios fixados em `.toolchain/ps5` | BattleShip-Remix, igual |
-| `scripts/ps5/build-gl-sdk.sh` | Compila o ps5-opengl (Mesa) e o SDL2 do PS5 | BattleShip-Remix, igual |
-| `scripts/ps5/build-mpeg2-sdk.sh` | Compila o FFmpeg mínimo para a abertura MPEG-2 no PS5 | Novo |
-| `scripts/ps5/ps5-clang`, `ps5-clang++` | Wrappers do compilador; acham `.toolchain/ps5` sozinhos | BattleShip-Remix, adaptados |
-| `scripts/ps5/native-app-stage.sh` | Transforma o `.o` em pasta de title (`eboot.bin`, `sce_sys`); gera os stubs de init de `thread_local` e preserva a `data/` | BattleShip-Remix, adaptado |
-| `scripts/ps5/stage-game-data.sh` | Põe o `SLUS_216.78` e a ISO do usuário na pasta do title montado | Novo |
-| `scripts/ps5/title/` | `param.json` do title e o gerador do `icon0.png` | Novo |
-| `scripts/ps5/deploy.sh`, `fetch-log.sh` | Envio por FTP + rescan do ShadowMountPlus, leitura de logs | BattleShip-Remix, igual |
-| `scripts/ps5/configure.sh` | Configura a árvore para o PS5 | Novo |
-| `ps2xRuntime/src/platform/ps5/` | Shims: caminhos (`lstat`/`getcwd`/`realpath`), listagem sem `opendir`, pilha mínima de thread, heap do ps5-opengl, libc faltante, trace de boot, troca de contexto x86-64 em asm, ambiente de boot (`ps5_boot_env.c`) e log em arquivo (`ps5_log.c`) | BattleShip-Remix (MIT), adaptados; os dois últimos são novos |
-
-Opção nova no desktop: `PS2X_ENABLE_FFMPEG` (padrão `ON`, nada muda no build de PC). Com `OFF`, o alvo
-`ffmpeg` fica vazio e define `PS2X_NO_FFMPEG`, que os três arquivos que usam FFmpeg respeitam.
-
-## Estado
-
-O title nativo abre menus e lutas, com áudio e DualSense. O alvo `ps2x_ps5_title`
-monta `dist/ps5/PPSA91678`, com o executável, os metadados e o ícone de 512×512.
-A luta mais recente medida no console ficou em aproximadamente 46–54 fps; esse desempenho foi
-aceito para a versão atual. A investigação do carregamento intermitente está em
-[plano-console.md](plano-console.md).
-
-## Instalação no console
-
-Use um PS5 com jailbreak, FTP e ShadowMountPlus, além de um PC Linux x86-64 com as dependências
-do [toolchain](#pré-requisitos-do-toolchain) e as dependências de build de PC em
-[`games/bt3/README.md`](../../games/bt3/README.md). É necessária sua própria ISO americana
-**SLUS-21678**. Ela pode estar em qualquer caminho acessível no PC: informe esse caminho nos
-comandos abaixo. O repositório e as releases não incluem dados do jogo.
-
-Na raiz do repositório, gere o código do jogo e prepare os SDKs:
+Extract the source archive or clone the repository. Run these commands from the project
+root in one shell. Replace the example paths and address. Keep the original ISO outside
+the build output directory.
 
 ```sh
-uv run --no-project python games/bt3/setup.py /caminho/bt3-usa.iso --gen-only
+ISO="/path/to/bt3-usa.iso"
+PS5="192.168.1.50"
+uv run --no-project python games/bt3/setup.py "$ISO" --gen-only
 scripts/ps5/setup-toolchain.sh
 scripts/ps5/build-gl-sdk.sh
 bash scripts/ps5/build-mpeg2-sdk.sh
+scripts/ps5/configure.sh
+cmake --build build-ps5 --target ps2x_ps5_title -j "$(nproc)"
+scripts/ps5/stage-game-data.sh "$ISO"
 ```
 
-Deixe o BT3 fechado completamente no console e confirme que o FTP e o ShadowMountPlus estão ativos.
-Compile o title, prepare os dados e envie:
+The first step generates game code from your disc. The next three prepare the PS5
+toolchain, graphics libraries and opening movie decoder under `.toolchain/ps5/`.
+If the compiler runs out of memory, replace `-j "$(nproc)"` with `-j 4`.
+The last step checks the US executable and assembles `dist/ps5/PPSA91678/`.
+This directory contains your game and must not be redistributed.
+
+## Install on the console
+
+Close BT3 completely. Returning to the home screen can leave it suspended.
+Start FTP and ShadowMountPlus, then run:
 
 ```sh
-scripts/ps5/configure.sh
-cmake --build build-ps5 --target ps2x_ps5_title -j 16
-scripts/ps5/stage-game-data.sh /caminho/bt3-usa.iso
-scripts/ps5/deploy.sh <ip-do-ps5> dist/ps5/PPSA91678
+scripts/ps5/deploy.sh "$PS5" dist/ps5/PPSA91678
 ```
 
-O envio termina com um pedido de rescan ao ShadowMountPlus. Aguarde o rescan e abra
-**BT3 Recomp** na seção de jogos. Se o console recusar a abertura
-logo após uma atualização, confirme o rescan antes de reinstalar: um `eboot.bin` presente
-via FTP não comprova que o launcher já releu o title.
+If you use different ports, append the FTP port followed by the ShadowMountPlus API
+port. The script uploads the executable last and requests a rescan. Wait for the scan
+to finish, then select **BT3 Recomp** from Games.
 
-O title fica em `/data/homebrew/PPSA91678/`, com a ISO em `data/game.iso`, o ELF em
-`data/SLUS_216.78` e o overlay em `data/BIN/DBZP.BIN`. O executável e esses arquivos contêm
-conteúdo do seu disco: não os publique nem compartilhe.
+### File locations
 
-Para atualizar só o executável de uma instalação existente, use
-`scripts/ps5/deploy.sh --eboot-only <ip-do-ps5> dist/ps5/PPSA91678`. O script envia o
-arquivo temporário antes da troca e solicita o mesmo rescan, sem reenviar a ISO.
+All paths below are relative to `/data/homebrew/PPSA91678/` on the console.
 
-No PS5 o title boota o jogo direto (sem o front-end), numa janela fixa de 1920x1080, e grava
-`boot.txt` e `logs/bt3.log` na própria pasta. A abertura usa o decodificador MPEG-2 do SDK preparado acima.
-O memory card fica em `savedata/` na pasta do title; preserve essa pasta ao reinstalar. Salvar,
-fechar o jogo e carregar depois foi confirmado no console. O touchpad funciona como Select;
-touchpad + Options abre e fecha o painel de configuração. Use o direcional para navegar,
-X para selecionar e círculo para sair da edição. Se o jogo ficar pausado, escolha **Continue Battle**.
+| Path | Purpose |
+| --- | --- |
+| `eboot.bin` | Native PS5 executable built from your disc |
+| `sce_sys/` | Title metadata and icon |
+| `data/game.iso` | Your disc image, placed automatically |
+| `data/SLUS_216.78` | Boot executable extracted from the ISO |
+| `data/BIN/DBZP.BIN` | Game overlay extracted from the ISO |
+| `savedata/` | Memory card and settings. Back up before reinstalling. |
+| `ps2x_env.txt` | Optional startup settings |
+| `boot.txt`, `logs/bt3.log` | Startup and runtime logs |
 
-Para reproduzir a configuração testada, use estas linhas em
-`/data/homebrew/PPSA91678/ps2x_env.txt` e reinicie o jogo. A primeira altera o comportamento
-do áudio. As demais desativam diagnósticos que o runtime pode habilitar por padrão.
-Deixe `PS2X_MCLOG` vazio: até o valor `0` ativa esse log.
+### Tested configuration
+
+To match the console tests, use FTP to add or update these lines in
+`/data/homebrew/PPSA91678/ps2x_env.txt`, then restart the game. The first line changes
+sound synchronization. The others disable optional diagnostics. Leave `PS2X_MCLOG`
+empty: even `0` enables memory card logging.
 
 ```text
 PS2X_BT3_SNDACK=0
@@ -109,31 +78,39 @@ PS2X_FRAMEPROF=0
 PS2X_GIFLOCKSTAT=0
 ```
 
-Há relatos de travamentos intermitentes no boot ou no carregamento e de uma sessão sem música;
-as causas ainda estão em investigação. Se acontecer, preserve `logs/bt3.log` antes de iniciar
-outra sessão; use `scripts/ps5/fetch-log.sh <ip-do-ps5> /data/homebrew/PPSA91678/logs/bt3.log`
-para buscá-lo.
+## Controls and saves
 
-Para testar no PC o que o console usa:
+| DualSense input | Action |
+| --- | --- |
+| Options | Start / pause |
+| Touchpad click | Select |
+| Touchpad click + Options | Open or close settings |
+| D-pad / X / Circle | Navigate / select / leave an adjustment |
 
-- `scripts/ps5/test-fiber-asm.sh`: as fibers em asm, isoladas.
-- Uma árvore Linux com `-DPS2X_ENABLE_FFMPEG=OFF -DPS2X_FIBER_FORCE_ASM=ON
-  -DPS2X_ENABLE_FRONTEND_ARCHIVE=OFF -DPS2X_DISABLE_SEAMVK=ON` roda o jogo na configuração do PS5.
-  Com `SDL_VIDEODRIVER=offscreen` ela roda sem abrir janela.
+If the game pauses when you close settings, choose **Continue Battle**.
+Save using the game's memory card menu. On the next launch, wait for **Load successful**
+and choose **Continue**.
 
-Não vieram do BattleShip os shims que dependem do código do Remix (HTTP/updater, extração de assets
-pelo Torch, botão de menu, notificações). O title não tem job de CI: o build precisa da ISO, então fica local.
-O workflow de release (`.github/workflows/release.yml`) só compila o `ps2_runtime` para o PS5, com o
-toolchain em cache como no BattleShip-Remix, para que uma tag que quebra o build do console não vire release.
+## Update an existing installation
 
-## Conteúdo do jogo
+If only the executable changed, rebuild it, close the game and run the following
+with `PS5` set to your console's address. This skips the ISO and saves.
 
-A ISO, o `SLUS_216.78`, o `DBZP.BIN`, a `data/` extraída e o código gerado (`games/bt3/work/`)
-estão no `.gitignore` e nunca entram no repositório. O mesmo vale para `.toolchain/`, `build-ps5/`
-e `dist/`.
+```sh
+scripts/ps5/deploy.sh --eboot-only "$PS5" dist/ps5/PPSA91678
+```
 
-## Pré-requisitos do toolchain
+## Troubleshooting
 
-Host Linux x86-64 com `git`, `curl`, `unzip`, `xz`, `make`, `cmake` (3.20+), `ninja` e
-[`uv`](https://docs.astral.sh/uv/) (o `setup-toolchain.sh` lê o `packages.lock` e cria o venv com ele).
-Nada é instalado no sistema: tudo vai para `.toolchain/ps5`.
+- **Title missing or update not visible:** check the ShadowMountPlus API and rescan.
+  An uploaded `eboot.bin` alone does not confirm that the launcher refreshed the title.
+- **Opening movie missing:** build the MPEG-2 SDK before configuring, then rebuild and
+  deploy the executable.
+- **Boot or loading stalls, or music is missing:** these are known intermittent issues.
+  Save the log before relaunching:
+
+  ```sh
+  scripts/ps5/fetch-log.sh "$PS5" /data/homebrew/PPSA91678/logs/bt3.log > bt3.log
+  ```
+
+See [development notes](development.md) for the build layout, tests and project history.
