@@ -210,8 +210,8 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 - [x] Áudio (driver `ps5` do SDL2).
 - [x] Atalho do overlay: clique do touchpad + Options confirmado no console.
 - [x] Saves: gravação, fechamento do jogo e releitura confirmados no console.
-- [ ] Confirmar no console a navegação digital do overlay (`042e8c7`): direcional, X e círculo;
-  a build PS5 e o teste sem janela já passam.
+- [x] Navegação do overlay confirmada no PS5 (`440f5f1`): direcional para mover o foco,
+  X para ativar o ajuste e círculo para sair da edição.
 - [x] FMVs: abertura nativa decodificada no PS5 (`0b2ed9e`, FFmpeg 7.1.5 mínimo compilado com o SDK). Confirmado no console em 9 de dezembro: o filme roda completo a 60 fps, com áudio, termina na title screen e Start avança — o fluxo do hardware.
 
 ### Fase 4: desempenho e imagem
@@ -227,14 +227,16 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
   desenho só podem ser validadas por A/B de capturas de tela no Linux (`PS2X_SHOT_DIR` no `linux-fight.sh`)
   até um novo dump ser gravado no PCSX2 e reproduzido nas duas builds.
 - [ ] Pacote de texturas ampliadas.
-- [ ] Tirar as linhas de diagnóstico do `ps2x_env.txt` do console.
+- [x] Remover os diagnósticos temporários e desativar os perfis automáticos no `ps2x_env.txt` do console.
 
 ### Fase 5: release
 
 - [x] Title ID definitivo (`PPSA91678`).
 - [x] Ícone empacotado e [instruções de instalação e atualização](README.md#instalação-no-console).
 - [x] CI de release compila alvos independentes da ISO e impede a inclusão de conteúdo do jogo.
-- [ ] Validar todos os jobs da CI e gerar a release após a validação da build final no console.
+- [x] [CI manual](https://github.com/lucasliet/BT3-Recomp/actions/runs/48662099302): quatro builds e verificação de conteúdo.
+- [x] PS5 (`440f5f1`): leitura do save, abertura, menu, carregamento e lutas 1P vs COM e COM vs COM.
+- [ ] Conferir o rascunho gerado pela CI da tag antes da publicação.
 
 ### Onde a luta gasta no PS5 (medido em 2026-12-07)
 

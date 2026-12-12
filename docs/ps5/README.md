@@ -92,8 +92,22 @@ No PS5 o title boota o jogo direto (sem o front-end), numa janela fixa de 1920x1
 `boot.txt` e `logs/bt3.log` na própria pasta. A abertura usa o decodificador MPEG-2 do SDK preparado acima.
 O memory card fica em `savedata/` na pasta do title; preserve essa pasta ao reinstalar. Salvar,
 fechar o jogo e carregar depois foi confirmado no console. O touchpad funciona como Select;
-touchpad + Options abre o painel de configuração, conforme testado no console. A navegação
-pelas opções do painel ainda não foi confirmada.
+touchpad + Options abre e fecha o painel de configuração. Use o direcional para navegar,
+X para selecionar e círculo para sair da edição. Se o jogo ficar pausado, escolha **Continue Battle**.
+
+Para reproduzir a configuração testada, use estas linhas em
+`/data/homebrew/PPSA91678/ps2x_env.txt` e reinicie o jogo. A primeira altera o comportamento
+do áudio. As demais desativam diagnósticos que o runtime pode habilitar por padrão.
+Deixe `PS2X_MCLOG` vazio: até o valor `0` ativa esse log.
+
+```text
+PS2X_BT3_SNDACK=0
+PS2X_PROFILE=0
+PS2X_MCLOG=
+PS2X_SCHED_DEBUG=0
+PS2X_FRAMEPROF=0
+PS2X_GIFLOCKSTAT=0
+```
 
 Há relatos de travamentos intermitentes no boot ou no carregamento e de uma sessão sem música;
 as causas ainda estão em investigação. Se acontecer, preserve `logs/bt3.log` antes de iniciar

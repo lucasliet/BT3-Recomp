@@ -37,7 +37,9 @@ scripts/ps5/deploy.sh <ip-do-ps5> dist/ps5/PPSA91678
 
 Os arquivos vão para `/data/homebrew/PPSA91678/`; a ISO fica em
 `/data/homebrew/PPSA91678/data/game.iso`. O script solicita um rescan ao
-ShadowMountPlus. Aguarde e abra **BT3 Recomp** na seção de jogos.
+ShadowMountPlus. Aguarde e abra **BT3 Recomp** na seção de jogos. Preserve a pasta
+`savedata/` ao reinstalar. O [guia do PS5](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md)
+inclui a configuração de áudio e diagnóstico usada nos testes.
 
 Para atualizar apenas o executável, sem reenviar a ISO:
 
@@ -51,5 +53,8 @@ e uma falha ocasional de música ainda estão em investigação.
 
 ### Verificações da release
 
-O CI verifica o código sem conteúdo do jogo e compila as ferramentas e o runtime nas
+No PS5, foram verificados o carregamento do save, a abertura, a navegação no painel
+de configuração e as lutas 1P vs COM e COM vs COM.
+
+A CI verifica o código sem conteúdo do jogo e compila as ferramentas e o runtime nas
 plataformas suportadas. O title completo depende da ISO e deve ser compilado localmente.
