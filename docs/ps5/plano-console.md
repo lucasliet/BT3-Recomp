@@ -239,7 +239,9 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 - [x] Clean install (`v0.1.0`): removed the old title directory and deployed without overrides.
   Verified New Game, save creation, COM vs COM, settings and Continue after a full restart.
   The first launch returned `0x80940033`; a second ShadowMountPlus scan resolved it.
-- [ ] Conferir o rascunho gerado pela CI da tag antes da publicação.
+- [x] [v0.1.0](https://github.com/lucasliet/BT3-Recomp/releases/tag/v0.1.0) published after
+  [CI passed on all four platforms](https://github.com/lucasliet/BT3-Recomp/actions/runs/49039782570).
+  Created the draft manually and verified the English notes and absence of binary assets.
 
 ### Onde a luta gasta no PS5 (medido em 2026-12-07)
 
