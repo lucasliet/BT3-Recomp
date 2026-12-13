@@ -1,6 +1,7 @@
 #include "runtime/ps2_audio.h"
 #include "runtime/ps2_memory.h"
 #include "runtime/ps2_host_audio.h"
+#include "runtime/ps2_diagnostics.h"
 #include "runtime/ps2x_settings.h"
 #include <atomic>
 #include <chrono>
@@ -327,17 +328,15 @@ void PS2AudioBackend::onStreamPcm(uint32_t streamId, const int16_t *samples, uin
         }
     }
 
+    static const bool traceAudio = ps2x::optInTraceEnabled("PS2X_SNDDIAG");
+    if (traceAudio)
     {
         static std::atomic<uint32_t> n{0};
         const uint32_t k = n.fetch_add(1);
-        static const bool s_diag = [](){ const char *v = std::getenv("PS2X_SNDDIAG"); return v && v[0] && v[0] != '0'; }();
-        if (k < 6u || (k % 100u) == 0u || s_diag)
-        {
-            static const auto s_t0 = std::chrono::steady_clock::now();
-            std::fprintf(stderr, "[sndplay] t=%.3fs recv #%u stream=%u samples=%u rate=%u backlog=%zu started=%d\n",
-                         std::chrono::duration<double>(std::chrono::steady_clock::now() - s_t0).count(),
-                         k + 1u, streamId, sampleCount, st.sampleRate, st.ring.size(), st.started ? 1 : 0);
-        }
+        static const auto s_t0 = std::chrono::steady_clock::now();
+        std::fprintf(stderr, "[sndplay] t=%.3fs recv #%u stream=%u samples=%u rate=%u backlog=%zu started=%d\n",
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - s_t0).count(),
+                     k + 1u, streamId, sampleCount, st.sampleRate, st.ring.size(), st.started ? 1 : 0);
     }
 
     // Accept everything here. Trimming is done in serviceStreams instead, because dropping
@@ -468,6 +467,8 @@ void PS2AudioBackend::serviceStreams()
 #if defined(PLATFORM_VITA)
     return;
 #else
+    static const bool traceService = ps2x::optInTraceEnabled("PS2X_SNDDIAG");
+    if (traceService)
     {
         static std::atomic<uint32_t> svc{0};
         const uint32_t s = svc.fetch_add(1);
@@ -717,11 +718,15 @@ void PS2AudioBackend::serviceStreams()
                 R.fed += kStreamChunkFrames;
                 lDev.queued += kStreamChunkFrames;
                 rDev.queued += kStreamChunkFrames;
-                static std::atomic<uint32_t> pf{0};
-                const uint32_t k = pf.fetch_add(1);
-                if (k < 4u || (k % 300u) == 0u)
-                    std::fprintf(stderr, "[sndplay] pair fed #%u frames=%zu Lback=%zu Rback=%zu\n",
-                                 k + 1u, kStreamChunkFrames, L.ring.size(), R.ring.size());
+                static const bool tracePair = ps2x::optInTraceEnabled("PS2X_SNDDIAG");
+                if (tracePair)
+                {
+                    static std::atomic<uint32_t> pf{0};
+                    const uint32_t k = pf.fetch_add(1);
+                    if (k < 4u || (k % 300u) == 0u)
+                        std::fprintf(stderr, "[sndplay] pair fed #%u frames=%zu Lback=%zu Rback=%zu\n",
+                                     k + 1u, kStreamChunkFrames, L.ring.size(), R.ring.size());
+                }
             }
 
             // SYMMETRIC trim. A frame-rate dip means serviceStreams runs less often and the
@@ -999,12 +1004,16 @@ void PS2AudioBackend::serviceStreams()
             st.ring.erase(st.ring.begin(), st.ring.begin() + static_cast<long>(chunk));
             st.fed += chunk;
             dev.queued += chunk;
-            static std::atomic<uint32_t> f{0};
-            const uint32_t k = f.fetch_add(1);
-            if (k < 6u || (k % 200u) == 0u)
-                std::fprintf(stderr, "[sndplay] fed #%u stream=%u chunk=%zu total=%llu backlog=%zu dropped=%llu\n",
-                             k + 1u, id, chunk, (unsigned long long)st.fed, st.ring.size(),
-                             (unsigned long long)st.dropped);
+            static const bool traceFeed = ps2x::optInTraceEnabled("PS2X_SNDDIAG");
+            if (traceFeed)
+            {
+                static std::atomic<uint32_t> f{0};
+                const uint32_t k = f.fetch_add(1);
+                if (k < 6u || (k % 200u) == 0u)
+                    std::fprintf(stderr, "[sndplay] fed #%u stream=%u chunk=%zu total=%llu backlog=%zu dropped=%llu\n",
+                                 k + 1u, id, chunk, (unsigned long long)st.fed, st.ring.size(),
+                                 (unsigned long long)st.dropped);
+            }
         }
 
         // Same generous cap for mono streams (the voice lines). Dropping the oldest samples
