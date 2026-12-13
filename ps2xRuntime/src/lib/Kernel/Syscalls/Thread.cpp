@@ -1137,21 +1137,10 @@ namespace ps2_syscalls
                 setReturnS32(ctx, KE_DORMANT);
                 return;
             }
-            if (info->status == THS_WAIT && info->waitType == TSW_SLEEP)
+            wokeSleeper = wakeSleepingThread(*info);
+            if (wokeSleeper)
             {
-                if (info->suspendCount > 0)
-                {
-                    info->status = THS_SUSPEND;
-                }
-                else
-                {
-                    info->status = THS_READY;
-                }
-                info->waitType = TSW_NONE;
-                info->waitId = 0;
-                info->wakeupCount++;
                 info->cv.notify_one();
-                wokeSleeper = true;
             }
             else
             {
@@ -1416,16 +1405,9 @@ namespace ps2_syscalls
         }
         if (!target) return false;
         std::lock_guard<std::mutex> lock(target->m);
-        if (target->status == THS_WAIT && target->waitType == TSW_SLEEP)
-        {
-            target->status = (target->suspendCount > 0) ? THS_SUSPEND : THS_READY;
-            target->waitType = TSW_NONE;
-            target->waitId = 0;
-            target->wakeupCount++;
-            target->cv.notify_one();
-            return true;
-        }
-        return false;
+        if (!wakeSleepingThread(*target)) return false;
+        target->cv.notify_one();
+        return true;
     }
 }
 

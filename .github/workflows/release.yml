@@ -132,6 +132,7 @@ jobs:
         run: |
           uv run --no-project python -m unittest discover -s scripts/ps5/tests -p 'test_*.py'
           bash scripts/ps5/test-diagnostics.sh
+          bash scripts/ps5/test-thread-state.sh
           bash scripts/ps5/test-fiber-asm.sh
       - name: Configure
         run: scripts/ps5/configure.sh

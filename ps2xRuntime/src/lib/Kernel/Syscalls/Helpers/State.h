@@ -49,6 +49,24 @@ struct ThreadInfo
 #define TSW_SEMA 2
 #define TSW_EVENT 3
 
+/**
+ * Wakes one sleeping thread and preserves exactly one wakeup credit.
+ * @param info thread state updated in place; the caller owns its lock
+ * @return true when a sleeping thread was woken, false otherwise
+ */
+inline bool wakeSleepingThread(ThreadInfo &info)
+{
+    if ((info.status != THS_WAIT && info.status != THS_WAITSUSPEND) || info.waitType != TSW_SLEEP)
+    {
+        return false;
+    }
+    info.status = info.suspendCount > 0 ? THS_SUSPEND : THS_READY;
+    info.waitType = TSW_NONE;
+    info.waitId = 0;
+    info.wakeupCount++;
+    return true;
+}
+
 // Common kernel-like error codes used by thread/event/alarm syscalls.
 constexpr int KE_OK = 0;
 constexpr int KE_ERROR = -1;

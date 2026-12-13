@@ -239,6 +239,8 @@ Fechada: o title chega a `entering the run loop`, lê a ISO e o memory card e pa
 - [x] Clean install (`v0.1.0`): removed the old title directory and deployed without overrides.
   Verified New Game, save creation, COM vs COM, settings and Continue after a full restart.
   The first launch returned `0x80940033`; a second ShadowMountPlus scan resolved it.
+- [x] Corrected the EE wakeup transition for suspended sleeping threads and added state regression tests.
+  Linux and PS5 fights passed; this does not prove that the intermittent stalls are fixed.
 - [x] [v0.1.0](https://github.com/lucasliet/BT3-Recomp/releases/tag/v0.1.0) published after
   [CI passed on all four platforms](https://github.com/lucasliet/BT3-Recomp/actions/runs/49039782570).
   Created the draft manually and verified the English notes and absence of binary assets.
