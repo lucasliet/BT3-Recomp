@@ -11,8 +11,14 @@ The dated notes below describe earlier builds. The current PS5 default is
 - [x] Verify default logging on Linux and PS5: no periodic half-step, texture or display traces.
 - [x] Verify all three diagnostics with explicit opt-in on Linux (105 seconds).
 - [x] Load two COM vs COM fights in one PS5 session, returning to character select between them.
-- [ ] Run longer sessions across multiple boots. Two successful loads do not rule out intermittent stalls.
-- [ ] Confirm audible music separately and test stereo pairing and stream credit.
+- [x] Run Linux with `PS2X_BT3_SNDACK=1` for six minutes before the audio change and five minutes after it.
+  Neither run reported a zero-fps interval. The second run showed advancing playback at every five-second sample from 100 to 296 seconds.
+- [x] Test late channel arrival, stereo ordering, device backpressure, `fed` credit and recovery from a failed 48-to-24 kHz reopen with `bash scripts/ps5/test-audio.sh`.
+- [x] Reach COM vs COM on two separate PS5 launches of the audio build. With `PS2X_SNDBEAT=1`
+  and `PS2X_SNDLEVEL=1`, both channels had nonzero input and playback advanced by 962,560 frames
+  between seconds 100 and 140. The second launch used no overrides and produced no periodic audio traces.
+- [ ] Confirm audible music through the console output. The counters measure software playback only.
+  Intermittent loading stalls and silent music remain unconfirmed fixes.
 
 To investigate a regression, enable only the relevant trace: `PS2X_HSLOG=1`,
 `PS2X_TEXCLOBBER=1` or `PS2X_DISPLATCHDIAG=1`. The last switch controls sampling;
