@@ -1743,7 +1743,7 @@ extern "C" int ps2xNetServeSwapRead(unsigned long long slotId, unsigned long lon
         }
         s.wallClock = false;
         s.ringFullIdle = false;
-        if (flushed || dropped || kept)
+        if (sndIopLog() && (flushed || dropped || kept))
             std::fprintf(stderr,
                          "[sndiop] reset sink=0x%x stream=%u flushed=%llu bytes | tail dropped=%zu kept=%zu samples\n",
                          sink, s.streamId, (unsigned long long)flushed, dropped, kept);
@@ -1859,6 +1859,7 @@ extern "C" int ps2xNetServeSwapRead(unsigned long long slotId, unsigned long lon
         return v;
     }
 
+    bool seLogEnabled();
 }  // namespace
 
 // Called from SIF.cpp for every DMA into the SE sample staging area. Each upload is snapshotted
@@ -1880,7 +1881,8 @@ void bt3NoteSeBankBlob(const uint8_t *data, uint32_t size)
     const uint32_t slot = g_sePendingBlob.front();
     g_sePendingBlob.erase(g_sePendingBlob.begin());
     g_seSlot[slot].blob.assign(data, data + size);
-    std::fprintf(stderr, "[se] bank blob -> slot %u (%u bytes)\n", slot, size);
+    if (seLogEnabled())
+        std::fprintf(stderr, "[se] bank blob -> slot %u (%u bytes)\n", slot, size);
 }
 
 // Called from SIF.cpp for every DMA into the IOP sound region. A bank's header is uploaded
@@ -1979,8 +1981,9 @@ void bt3NoteSeBankHeader(uint32_t dst, const uint8_t *data, uint32_t size)
     g_seSlot[slot].blob.clear();   // the old blob belongs to the bank being replaced
     g_seSlotCount[slot] = vagiCount;
     g_sePendingBlob.push_back(slot);
-    std::fprintf(stderr, "[se] bank header -> slot %u at 0x%x (%u bytes, %u samples: %s)%s\n",
-                 slot, dst, size, vagiCount, why, reload ? " [reload]" : "");
+    if (seLogEnabled())
+        std::fprintf(stderr, "[se] bank header -> slot %u at 0x%x (%u bytes, %u samples: %s)%s\n",
+                     slot, dst, size, vagiCount, why, reload ? " [reload]" : "");
 }
 
 std::atomic<int> g_rayHookArm{0};   // [rayhook] external linkage: set by the [raysrc] probe in ps2_memory.cpp
@@ -2537,10 +2540,10 @@ namespace
             }
             seAddVoice(serial, std::move(pcm), loopStart, loops);
             seServiceVoices(runtime);
-            static std::atomic<uint32_t> n{0};
-            const uint32_t k = n.fetch_add(1);
-            if (seLogEnabled() || k < 12u)
+            if (seLogEnabled())
             {
+                static std::atomic<uint32_t> n{0};
+                const uint32_t k = n.fetch_add(1, std::memory_order_relaxed);
                 const uint32_t r = kSeMixRate; // post-resample: pcm.size() is in THIS rate
                 std::fprintf(stderr, "[se] #%-4u ser=%-5u slot%u(bank%-2u) id%-3u%-12s %-4s %5zu smp "
                                      "%4ums @%5uHz vol=%-3u pan=%-3u dataOff=0x%x%s%zu\n",
@@ -2651,11 +2654,11 @@ namespace
                 // Log EVERY command, including ones sePlay declines -- a silently dropped
                 // command is indistinguishable from a missing request, and that hid what the
                 // menu cursor actually sends.
-                static std::atomic<uint32_t> cn{0};
-                const uint32_t ci = cn.fetch_add(1);
-                if (seLogEnabled() || ci < 40u)
+                if (seLogEnabled())
                 {
-                    const uint32_t b0 = sndRd8(rdram, e + 0u), b1 = sndRd8(rdram, e + 1u);
+                    static std::atomic<uint32_t> cn{0};
+                    const uint32_t ci = cn.fetch_add(1, std::memory_order_relaxed);
+                    const uint32_t b1 = sndRd8(rdram, e + 1u);
                     const uint32_t p8 = sndRd32(rdram, e + 8u);
                     std::fprintf(stderr, "[secmd] #%u type=%u serial=%u bank=%u idx=%u "
                                          "vol=%u pan=%u | +1=%u +8=0x%x\n",
