@@ -2,6 +2,7 @@
 #include "runtime/ps2_statesync.h"   // [statesync]
 extern "C" bool ps2xAudioFeedOn();   // [rollback] ps2_runtime.cpp: false while re-simulating / fast-forwarding (no device feed)
 #include "ps2_runtime_macros.h"
+#include "runtime/ps2_diagnostics.h"
 #include "game_overrides.h"
 #include "ps2_runtime.h"
 #include "ps2x_mods.h"   // [mods] loadable mods: install, frame hooks
@@ -4169,13 +4170,15 @@ namespace
         const uint32_t a0 = getRegU32(ctx, 4), a1 = getRegU32(ctx, 5), a2 = getRegU32(ctx, 6), ra = getRegU32(ctx, 31);
         auto r32 = [&](uint32_t a) -> uint32_t { const uint8_t *p = getMemPtr(rdram, a & 0x1FFFFFFFu); uint32_t v = 0; if (p) std::memcpy(&v, p, 4); return v; };
         static std::atomic<uint32_t> s_n{0}; const uint32_t n = s_n.fetch_add(1u);
+        static const bool traceFixup = ps2x::optInTraceEnabled("PS2X_FIXUPPROBE");
+        if (traceFixup)
         {   // [fixupring] keep the LAST 16 calls (the first-40 log never contains the hang's own call);
             // ps2xFixupRingDump() prints them from the [status] line when the game sits at 0 fps.
             static std::mutex s_rm; std::lock_guard<std::mutex> lk(s_rm);
             FixupRing &r = g_fixupRing[g_fixupRingPos++ & 15u];
             r.n = n; r.a0 = a0; r.a1 = a1; r.a2 = a2; r.ra = ra; r.cnt = r32(a2); r.entOff = r32(a2 + 4u); r.sp = getRegU32(ctx, 29);
         }
-        if (n < 40u)
+        if (traceFixup && n < 40u)
             std::fprintf(stderr, "[fixupprobe] #%u a0=0x%x a1=0x%x a2=0x%x ra=0x%x hdr[0..4]=%08x %08x %08x %08x %08x  a1[0..3]=%08x %08x %08x %08x  sp=0x%x\n",
                          n, a0, a1, a2, ra, r32(a2), r32(a2 + 4u), r32(a2 + 8u), r32(a2 + 12u), r32(a2 + 16u), r32(a1), r32(a1 + 4u), r32(a1 + 8u), r32(a1 + 12u), getRegU32(ctx, 29));
         {   // [fixupguard] the hung runs called this with a base 0x37000 past the real pack (stale pointer): the "header"
@@ -4591,11 +4594,15 @@ namespace
     PS2Runtime::RecompiledFunction g_orig1de8a8 = nullptr;
     void bt3PredictAhead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        static std::atomic<uint32_t> s_n{0}; const uint32_t n = s_n.fetch_add(1u);
+        static const bool tracePrediction = ps2x::optInTraceEnabled("PS2X_HSLOG");
+        if (tracePrediction)
+        {
+            static std::atomic<uint32_t> s_n{0}; const uint32_t n = s_n.fetch_add(1u);
+            if (n < 8u)
+                std::fprintf(stderr, "[fps60] predict f12=%g f13=%g f14=%g f15=%g %s frame=%llu\n", ctx->f[12], ctx->f[13], ctx->f[14], ctx->f[15],
+                             (ps2VStepActive() && ps2HalfStepFightActive()) ? "(N doubled)" : "", (unsigned long long)g_bt3FrameCount.load());
+        }
         const bool on = ps2VStepActive() && ps2HalfStepFightActive();
-        if (n < 8u)
-            std::fprintf(stderr, "[fps60] predict f12=%g f13=%g f14=%g f15=%g %s frame=%llu\n", ctx->f[12], ctx->f[13], ctx->f[14], ctx->f[15],
-                         on ? "(N doubled)" : "", (unsigned long long)g_bt3FrameCount.load());
         if (on) ctx->f[15] *= 2.0f;
         if (g_orig1de8a8) g_orig1de8a8(rdram, ctx, runtime);
     }
@@ -4617,12 +4624,16 @@ namespace
     }
     void bt3LogicRate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        static std::atomic<uint32_t> s_n{0};
-        static auto s_t0 = std::chrono::steady_clock::now();
-        const uint32_t n = s_n.fetch_add(1u) + 1u;
-        const auto now = std::chrono::steady_clock::now();
-        const double dt = std::chrono::duration<double>(now - s_t0).count();
-        if (dt >= 5.0) { std::fprintf(stderr, "[logicrate] %.1f fight updates/s (%u in %.1f s)\n", (double)n / dt, n, dt); s_n.store(0u); s_t0 = now; }
+        static const bool traceLogicRate = ps2x::optInTraceEnabled("PS2X_HSLOG");
+        if (traceLogicRate)
+        {
+            static std::atomic<uint32_t> s_n{0};
+            static auto s_t0 = std::chrono::steady_clock::now();
+            const uint32_t n = s_n.fetch_add(1u) + 1u;
+            const auto now = std::chrono::steady_clock::now();
+            const double dt = std::chrono::duration<double>(now - s_t0).count();
+            if (dt >= 5.0) { std::fprintf(stderr, "[logicrate] %.1f fight updates/s (%u in %.1f s)\n", (double)n / dt, n, dt); s_n.store(0u); s_t0 = now; }
+        }
         ps2HalfStepNoteLogic(g_bt3FrameCount.load(std::memory_order_relaxed));   // [fightgate]
         {   // [fighttick] a stream marker for this fight update: the native renderer stamps the frame lists with it, in
             // stream order, so "fight tick N" names the same list in every run of a replay (the vblank flip's own stamp
@@ -7733,7 +7744,7 @@ namespace
             if (g_orig11f548) runtime.replaceFunction(0x0011f548u, &bt3AngleWrapGuard);
             std::fprintf(stderr, "[clipguard] armed (0x121d48 %s, 0x11f548 %s)\n", g_orig121d48 ? "ok" : "MISSING", g_orig11f548 ? "ok" : "MISSING");
             g_orig264d98 = runtime.lookupFunction(0x00264d98u);
-            if (g_orig264d98) runtime.replaceFunction(0x00264d98u, &bt3WaitProbe);   // [vstepprobe]
+            if (g_orig264d98 && ps2x::optInTraceEnabled("PS2X_VSTEPPROBE")) runtime.replaceFunction(0x00264d98u, &bt3WaitProbe);   // [vstepprobe]
             g_orig1de8a8 = runtime.lookupFunction(0x001de8a8u);   // [fps60 predict]
             if (g_orig1de8a8) runtime.replaceFunction(0x001de8a8u, &bt3PredictAhead);
             if (g_orig115950) runtime.replaceFunction(0x00115950u, &bt3LogicRate);
@@ -7743,7 +7754,7 @@ namespace
             const char *sp = std::getenv("PS2X_SHADOWPROBE");
             if (sp && sp[0] == '1') bt3ShadowProbeArm(runtime);
         }
-        {   // [fixupprobe] always on (a few lines per load)
+        {   // [fixupprobe] PS2X_FIXUPPROBE=1; the fixup guard stays armed in production
             g_orig10a028 = runtime.lookupFunction(0x0010a028u);
             if (g_orig10a028) runtime.replaceFunction(0x0010a028u, &bt3FixupProbe);
         }
