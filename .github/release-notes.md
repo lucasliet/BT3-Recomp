@@ -10,9 +10,17 @@ ISO or extracted game files are included.
 
 ### Build and install
 
-1. Prepare a Linux x86-64 PC with the [build dependencies](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md#requirements).
-   Start FTP and ShadowMountPlus on your jailbroken PS5.
-2. Download and extract the source archive. Open a terminal in the project root.
+The PS5 tools require an **x86-64 Linux environment**. Native Linux was tested.
+The following Windows and Mac routes have not been verified on hardware:
+
+- **Windows x64:** [install Ubuntu in WSL 2](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md#windows).
+  Build under your Linux home directory. For `C:\Games\BT3 USA.iso`, use `ISO="/mnt/c/Games/BT3 USA.iso"`.
+- **macOS:** [set up an Ubuntu amd64 VM](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md#macos).
+  Virtualize on Intel or emulate x86-64 on Apple silicon. Copy the game ISO into the VM.
+
+1. Install the [build dependencies](https://github.com/lucasliet/BT3-Recomp/blob/main/docs/ps5/README.md#ubuntu-dependencies)
+   inside Linux. Start FTP and ShadowMountPlus on your jailbroken PS5.
+2. Extract **Source code (tar.gz)** inside Linux. Open a Linux shell in the project root.
 3. Replace the example ISO path and PS5 address below. Close the game completely
    before deploying.
 

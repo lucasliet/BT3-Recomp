@@ -10,15 +10,87 @@
   The host build also needs the [PC build dependencies](../../games/bt3/README.md#requirements).
   Install `bsdtar` even if you already have 7-Zip: the staging script uses it directly.
 
+## Choose a build environment
+
+The PS5 toolchain downloads Linux x86-64 executables. The Windows and macOS CI
+jobs build desktop targets, not `eboot.bin`. Native Linux x86-64 is the tested
+route. The WSL 2 and virtual machine instructions below are unverified alternatives.
+
+### Windows
+
+On an x64 Windows 11 or recent Windows 10 system, open **PowerShell as Administrator**:
+
+```powershell
+wsl --list --online
+wsl --install -d Ubuntu-24.04
+```
+
+If you already have Ubuntu installed, skip installation. Restart Windows if prompted,
+open Ubuntu and create your Linux user. In PowerShell, run `wsl --list --verbose`
+and check that Ubuntu shows version `2`. For a version `1` installation, run
+`wsl --set-version Ubuntu-24.04 2`, substituting the exact distribution name shown.
+See [Microsoft's WSL installation guide](https://learn.microsoft.com/windows/wsl/install).
+
+Run all remaining commands **in Ubuntu**, not PowerShell. Extract the source or clone
+the repository under your Linux home directory, not `/mnt/c`. You can leave the ISO
+on Windows: `C:\Games\BT3 USA.iso` becomes `ISO="/mnt/c/Games/BT3 USA.iso"` in Bash.
+Use that value instead of the example `ISO` line below.
+On Windows on Arm, use an x86-64 Linux machine rather than an ARM64 WSL distribution.
+
+### macOS
+
+Use a Linux VM such as [UTM](https://mac.getutm.app/) with an **Ubuntu 24.04 amd64**
+installer. The Ubuntu installer image and your PS2 game ISO are separate files.
+
+- **Intel Mac:** choose **Virtualize** and install x86-64 Ubuntu.
+- **Apple silicon:** choose **Emulate** and select **x86_64**. An ARM64 Ubuntu VM
+  does not run this toolchain natively. Emulating a full build can be slow; a remote
+  x86-64 Linux host is another option.
+
+Give the guest enough disk space for the source, SDKs, build output and game image.
+Enable networking so the guest can reach the PS5. Copy the game ISO into the guest
+and extract the source there. For example, use `ISO="$HOME/Games/BT3 USA.iso"`
+if that is where you copied it. Run the commands below in Ubuntu, not macOS Terminal.
+
+### Ubuntu dependencies
+
+In the Linux shell, run `uname -m`. It must print `x86_64`. Check for SSE4.1 with
+`grep -m1 -o 'sse4_1' /proc/cpuinfo` before building. If there is no match, use a
+guest CPU with SSE4.1 support or switch to a compatible host.
+
+On Ubuntu 24.04, install the host tools and libraries:
+
+```sh
+sudo apt update
+sudo apt install build-essential clang cmake ninja-build pkg-config git curl unzip \
+  xz-utils python3 rsync libarchive-tools libarchive-dev p7zip-full xorg-dev \
+  libgl1-mesa-dev libglu1-mesa-dev libavcodec-dev libavformat-dev libavutil-dev \
+  libswresample-dev libswscale-dev
+```
+
+Install [uv for Linux](https://docs.astral.sh/uv/getting-started/installation/)
+in that same environment and verify it with `uv --version`. For a release build,
+extract the **Source code (tar.gz)** archive inside Linux to preserve script permissions.
+
 ## Build on Linux
 
-Extract the source archive or clone the repository. Run these commands from the project
-root in one shell. Replace the example paths and address. Keep the original ISO outside
+Run these commands from the project root in one Linux shell. Replace the example
+path and address. Keep the original ISO outside
 the build output directory.
 
 ```sh
 ISO="/path/to/bt3-usa.iso"
 PS5="192.168.1.50"
+test -r "$ISO" && echo "ISO is readable"
+curl --connect-timeout 5 --max-time 15 -fsS "ftp://$PS5:2121/" > /dev/null
+```
+
+If you do not see `ISO is readable` or the FTP check fails, correct the path or
+network settings before continuing. Use the PS5's LAN address, not `localhost`.
+If FTP uses a custom port, replace `2121` in the check and pass the port to the
+deploy script.
+
+```sh
 uv run --no-project python games/bt3/setup.py "$ISO" --gen-only
 scripts/ps5/setup-toolchain.sh
 scripts/ps5/build-gl-sdk.sh

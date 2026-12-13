@@ -14,8 +14,10 @@ nor the game data is included.
 
 ## Build and play
 
-You need a jailbroken PS5 running FTP and ShadowMountPlus, and a Linux x86-64 PC.
-Install the [build dependencies](docs/ps5/README.md#requirements) first. Download and
+You need a jailbroken PS5 running FTP and ShadowMountPlus. The PS5 build tools run
+inside **x86-64 Linux**. Native Linux was tested. For other hosts, see
+[Windows with WSL 2](docs/ps5/README.md#windows) or [macOS with a Linux VM](docs/ps5/README.md#macos).
+Install the [build dependencies](docs/ps5/README.md#ubuntu-dependencies) inside Linux. Download and
 extract the [source code](https://github.com/lucasliet/BT3-Recomp/releases) or clone this
 repository. Open a terminal in the project root.
 
