@@ -996,6 +996,7 @@ namespace ps2_syscalls
         }
         else
         {
+#if PS2_RUNTIME_LOGS
             static std::atomic<uint32_t> s_sleepBlockLogs{0};
             const uint32_t sleepBlockLog = s_sleepBlockLogs.fetch_add(1, std::memory_order_relaxed);
             if (sleepBlockLog < 256u)
@@ -1022,6 +1023,7 @@ namespace ps2_syscalls
                 }
                 std::cerr << std::dec << std::endl;
             }
+#endif
 
             info->status = THS_WAIT;
             info->waitType = TSW_SLEEP;
@@ -1073,6 +1075,7 @@ namespace ps2_syscalls
             throw ThreadExitException();
         }
 
+#if PS2_RUNTIME_LOGS
         static std::atomic<uint32_t> s_sleepWakeLogs{0};
         const uint32_t sleepWakeLog = s_sleepWakeLogs.fetch_add(1, std::memory_order_relaxed);
         if (sleepWakeLog < 256u)
@@ -1082,6 +1085,7 @@ namespace ps2_syscalls
                                                   << " wakeupCount=" << wakeupCountAfter
                                                   << std::endl);
         }
+#endif
 
         if (lock.owns_lock())
         {
@@ -1157,6 +1161,7 @@ namespace ps2_syscalls
             statusAfter = info->status;
         }
 
+#if PS2_RUNTIME_LOGS
         static std::atomic<uint32_t> s_wakeupLogs{0};
         const uint32_t wakeupLog = s_wakeupLogs.fetch_add(1, std::memory_order_relaxed);
         if (wakeupLog < 256u)
@@ -1167,6 +1172,7 @@ namespace ps2_syscalls
                                               << " wakeupCount=" << newWakeupCount
                                               << std::endl);
         }
+#endif
         setReturnS32(ctx, KE_OK);
         if (wokeSleeper)
         {

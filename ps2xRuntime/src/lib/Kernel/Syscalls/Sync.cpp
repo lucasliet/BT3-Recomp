@@ -263,6 +263,7 @@ namespace ps2_syscalls
             afterCount = sema->count;
         }
 
+#if PS2_RUNTIME_LOGS
         static std::atomic<uint32_t> s_signalSemaLogs{0};
         const uint32_t sigLog = s_signalSemaLogs.fetch_add(1, std::memory_order_relaxed);
         if (sigLog < 256u)
@@ -273,6 +274,7 @@ namespace ps2_syscalls
                                             << " ret=" << ret
                                             << std::endl);
         }
+#endif
 
         setReturnS32(ctx, ret);
         if (wokeWaiter)
@@ -310,6 +312,7 @@ namespace ps2_syscalls
 
         if (sema->count == 0)
         {
+#if PS2_RUNTIME_LOGS
             static std::atomic<uint32_t> s_waitSemaBlockLogs{0};
             const uint32_t blockLog = s_waitSemaBlockLogs.fetch_add(1, std::memory_order_relaxed);
             if (blockLog < 256u)
@@ -321,6 +324,7 @@ namespace ps2_syscalls
                                                     << std::dec
                                                     << std::endl);
             }
+#endif
 
             if (info)
             {
@@ -394,6 +398,7 @@ namespace ps2_syscalls
             countAfter = sema->count;
         }
 
+#if PS2_RUNTIME_LOGS
         static std::atomic<uint32_t> s_waitSemaWakeLogs{0};
         const uint32_t wakeLog = s_waitSemaWakeLogs.fetch_add(1, std::memory_order_relaxed);
         if (wakeLog < 256u)
@@ -404,6 +409,7 @@ namespace ps2_syscalls
                                                << " count=" << countAfter
                                                << std::endl);
         }
+#endif
         if (lock.owns_lock())
         {
             lock.unlock();
@@ -558,6 +564,7 @@ namespace ps2_syscalls
             hadWaiters = info->waiters > 0;
         }
 
+#if PS2_RUNTIME_LOGS
         static std::atomic<uint32_t> s_setEventFlagLogs{0};
         const uint32_t setLog = s_setEventFlagLogs.fetch_add(1, std::memory_order_relaxed);
         if (setLog < 256u)
@@ -568,6 +575,7 @@ namespace ps2_syscalls
                                               << " newBits=0x" << newBits
                                               << std::dec << std::endl);
         }
+#endif
         info->cv.notify_all();
         setReturnS32(ctx, 0);
         if (hadWaiters)
@@ -695,6 +703,7 @@ namespace ps2_syscalls
 
         if (!satisfied())
         {
+#if PS2_RUNTIME_LOGS
             static std::atomic<uint32_t> s_waitEventBlockLogs{0};
             const uint32_t evBlockLog = s_waitEventBlockLogs.fetch_add(1, std::memory_order_relaxed);
             if (evBlockLog < 256u)
@@ -709,6 +718,7 @@ namespace ps2_syscalls
                                                          << std::dec
                                                          << std::endl);
             }
+#endif
 
             if (tInfo)
             {
@@ -766,6 +776,7 @@ namespace ps2_syscalls
             finishEventFlagWaitLocked();
         }
 
+#if PS2_RUNTIME_LOGS
         static std::atomic<uint32_t> s_waitEventWakeLogs{0};
         const uint32_t evWakeLog = s_waitEventWakeLogs.fetch_add(1, std::memory_order_relaxed);
         if (evWakeLog < 256u)
@@ -777,6 +788,7 @@ namespace ps2_syscalls
                                                     << std::dec
                                                     << std::endl);
         }
+#endif
 
         if (lock.owns_lock())
         {

@@ -12,7 +12,11 @@
 #include <vector>
 
 #ifndef PS2_RUNTIME_LOGS
+#if defined(__PS5__)
+#define PS2_RUNTIME_LOGS 0
+#else
 #define PS2_RUNTIME_LOGS 1
+#endif
 #endif
 
 #if defined(AGRESSIVE_LOGS)
@@ -106,7 +110,7 @@ inline void clear_runtime_log_entries()
 }
 }
 
-#if defined(PS2_RUNTIME_LOGS) || defined(AGRESSIVE_LOGS)
+#if PS2_RUNTIME_LOGS || defined(AGRESSIVE_LOGS)
 #define RUNTIME_LOG(x)                                                                                                  \
     do                                                                                                                  \
     {                                                                                                                   \
