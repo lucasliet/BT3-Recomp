@@ -1,5 +1,25 @@
 # Plano a partir do primeiro boot no console
 
+## v0.1.1 validation checklist
+
+The dated notes below describe earlier builds. The current PS5 default is
+`PS2X_BT3_SNDACK=1`; Linux defaults to `0`. Neither setting confirms music playback.
+
+- [x] Verify clean installation, save reload, opening movie and overlay navigation on PS5.
+- [x] Validate the thread wake fix and opt-in alias, audio, CD/RPC, frame and fixup traces on Linux and PS5.
+- [x] Check half-step logging on Linux: only the startup summary remained in the 115-second run.
+- [x] Verify default logging on Linux and PS5: no periodic half-step, texture or display traces.
+- [x] Verify all three diagnostics with explicit opt-in on Linux (105 seconds).
+- [x] Load two COM vs COM fights in one PS5 session, returning to character select between them.
+- [ ] Run longer sessions across multiple boots. Two successful loads do not rule out intermittent stalls.
+- [ ] Confirm audible music separately and test stereo pairing and stream credit.
+
+To investigate a regression, enable only the relevant trace: `PS2X_HSLOG=1`,
+`PS2X_TEXCLOBBER=1` or `PS2X_DISPLATCHDIAG=1`. The last switch controls sampling;
+`PS2X_DISPLATCH` controls which buffer is presented.
+
+## Historical notes
+
 Data: 2026-12-01. Substitui a parte de fases 2 a 5 do [plano de viabilidade](plano-viabilidade.md).
 
 Tudo o que dava para fazer e conferir no PC está feito: o `eboot.bin` é gerado, e a configuração do
