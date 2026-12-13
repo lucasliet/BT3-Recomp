@@ -12,6 +12,7 @@
 #include "runtime/ps2_gs_pgs.h"   // [pgs]
 #include "runtime/ps2_seamvk.h"   // [standalone] seamvk::onSwap
 #include "runtime/ps2x_perf_status.h"   // [perf] the shared fps / frame-time / GPU-busy readout
+#include "runtime/ps2_diagnostics.h"
 #include "runtime/ps2x_dueldump.h"   // [dueldump] texture-sample capture (PS2X_DUELDUMP=1)
 #include <cstdlib>
 #include <cstdio>
@@ -14598,32 +14599,36 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
                 tex = g_fbos[sf].rt.texture;
             vflip = true; fromFbo = true; idxRt = true;
             srcHow = "idxrt";
-            { static std::map<uint32_t, unsigned long> perLink; static unsigned long n = 0;
-              ++perLink[sf];
-              if ((++n % 200ul) == 1ul)
-              { std::fprintf(stderr, "[idxrt] per-source-page counts:");
-                for (auto &kv : perLink) std::fprintf(stderr, "  fbp%u=%lu", kv.first, kv.second);
-                std::fprintf(stderr, "\n"); }
-              if ((n % 64ul) == 1ul)
-                std::fprintf(stderr, "[idxrt] #%lu bound fbp%u (%dx%d) tex.id=%u fboTex=%u %s -> dest f%u\n",
-                             n, sf, g_fbos[sf].w, g_fbos[sf].h, tex.id, g_fbos[sf].rt.texture.id,
-                             (tex.id == g_fbos[sf].rt.texture.id) ? "SAME" : "*** DIFFERENT ***",
-                             c.destFbp);
-              // PS2X_IDXUV=1: every indexed-RT draw, with the UV rect it samples and the FBO it
-              // samples FROM. The mask in page 224 is a verified-correct silhouette, so if the
-              // outline still does not appear the defect is in HOW that page is read: a UV rect
-              // expressed in 512x448 source texels against a 1024x1024 FBO samples the wrong
-              // quadrant and returns index 0 everywhere.
-              static const bool s_iuv = [](){ const char *v = std::getenv("PS2X_IDXUV");
-                                              return v && v[0] && v[0] != '0'; }();
-              if (s_iuv)
+            static const bool traceIdxRt = ps2x::optInTraceEnabled("PS2X_IDXRT_LOG");
+            if (traceIdxRt)
+            {
+                static std::map<uint32_t, unsigned long> perLink; static unsigned long n = 0;
+                ++perLink[sf];
+                if ((++n % 200ul) == 1ul)
+                { std::fprintf(stderr, "[idxrt] per-source-page counts:");
+                  for (auto &kv : perLink) std::fprintf(stderr, "  fbp%u=%lu", kv.first, kv.second);
+                  std::fprintf(stderr, "\n"); }
+                if ((n % 64ul) == 1ul)
+                  std::fprintf(stderr, "[idxrt] #%lu bound fbp%u (%dx%d) tex.id=%u fboTex=%u %s -> dest f%u\n",
+                               n, sf, g_fbos[sf].w, g_fbos[sf].h, tex.id, g_fbos[sf].rt.texture.id,
+                               (tex.id == g_fbos[sf].rt.texture.id) ? "SAME" : "*** DIFFERENT ***",
+                               c.destFbp);
+            }
+            // PS2X_IDXUV=1: every indexed-RT draw, with the UV rect it samples and the FBO it
+            // samples FROM. The mask in page 224 is a verified-correct silhouette, so if the
+            // outline still does not appear the defect is in HOW that page is read: a UV rect
+            // expressed in 512x448 source texels against a 1024x1024 FBO samples the wrong
+            // quadrant and returns index 0 everywhere.
+            static const bool s_iuv = [](){ const char *v = std::getenv("PS2X_IDXUV");
+                                            return v && v[0] && v[0] != '0'; }();
+            if (s_iuv)
                 std::fprintf(stderr, "[idxuv] src f%u(%dx%d) -> dest f%u  uv=(%.1f,%.1f)-(%.1f,%.1f)"
                                      "  dst=(%.0f,%.0f)-(%.0f,%.0f)  tri=%d abe=%d bm=0x%02x fix=%u"
                                      "  srcTex=%dx%d clut=%u fbmsk=%08x tcc=%u tfx=%u\n",
                              sf, g_fbos[sf].w, g_fbos[sf].h, c.destFbp,
                              c.su0, c.sv0, c.su1, c.sv1, c.dx0, c.dy0, c.dx1, c.dy1,
                              c.isTriangle ? 1 : 0, c.abe ? 1 : 0, (unsigned)c.blendMode, (unsigned)c.blendFix,
-                             c.srcTexW, c.srcTexH, c.srcClutTbp, c.fbmsk, (unsigned)c.tcc, (unsigned)c.tfx); }
+                             c.srcTexW, c.srcTexH, c.srcClutTbp, c.fbmsk, (unsigned)c.tcc, (unsigned)c.tfx);
         }
         else if ([&]{
                     // [fbowhy] PS2X_FBOWHY=1: the character/ink composite (triangles sampling
@@ -15770,9 +15775,13 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
             static const bool s_fbaU = [](){ const char *v = std::getenv("PS2X_FBA"); return v && v[0] && v[0] != '0'; }();
             static float curF = -1.0f;
             const float want = (s_fbaU && c.fba) ? 1.0f : 0.0f;
-            { static unsigned long nF = 0, nT = 0; ++nT; if (c.fba) ++nF;
-              if ((nT % 20000ul) == 0ul)
-                  std::fprintf(stderr, "[fba] draws with FBA=1: %lu of %lu\n", nF, nT); }
+            static const bool traceFba = ps2x::optInTraceEnabled("PS2X_FBA_LOG");
+            if (traceFba)
+            {
+                static unsigned long nF = 0, nT = 0; ++nT; if (c.fba) ++nF;
+                if ((nT % 20000ul) == 0ul)
+                    std::fprintf(stderr, "[fba] draws with FBA=1: %lu of %lu\n", nF, nT);
+            }
             if (want != curF && g_locFba >= 0)
             { if (!cmdFlushed) { flushBatch(__LINE__); cmdFlushed = true; } bt3SetShaderValue(g_shader, g_locFba, &want, BT3_SHADER_UNIFORM_FLOAT); curF = want; }
         }
@@ -16869,12 +16878,16 @@ if (done.size() < 14 && !done.count(c.texKey))
                 if (sceneDest && columnStrip && c.srcTbp0)
                 {
                     static const bool s_sg = [](){ const char *v = std::getenv("PS2X_STRIPGATE"); return v && v[0] && v[0] != '0'; }();
-                    static uint32_t s_esc = 0;
-                    if (++s_esc <= 40 || (s_esc % 512u) == 0u)
-                        std::fprintf(stderr, "[stripesc] dest=%u src=%u xsf=%u fbo=%d idx=%d upl=%d fromFbo=%d bm=0x%02x d=(%.0f,%.0f)-(%.0f,%.0f) gated=%d\n",
-                                     c.destFbp, c.srcTbp0, xsf, g_fbos.count(xsf) ? 1 : 0,
-                                     c.srcIndexed ? 1 : 0, c.srcUploaded ? 1 : 0, fromFbo ? 1 : 0,
-                                     c.blendMode, c.dx0, c.dy0, c.dx1, c.dy1, s_sg ? 1 : 0);
+                    static const bool traceStrips = ps2x::optInTraceEnabled("PS2X_STRIPESC_LOG");
+                    if (traceStrips)
+                    {
+                        static uint32_t s_esc = 0;
+                        if (++s_esc <= 40 || (s_esc % 512u) == 0u)
+                            std::fprintf(stderr, "[stripesc] dest=%u src=%u xsf=%u fbo=%d idx=%d upl=%d fromFbo=%d bm=0x%02x d=(%.0f,%.0f)-(%.0f,%.0f) gated=%d\n",
+                                         c.destFbp, c.srcTbp0, xsf, g_fbos.count(xsf) ? 1 : 0,
+                                         c.srcIndexed ? 1 : 0, c.srcUploaded ? 1 : 0, fromFbo ? 1 : 0,
+                                         c.blendMode, c.dx0, c.dy0, c.dx1, c.dy1, s_sg ? 1 : 0);
+                    }
                     if (s_sg)
                     {
                         if (g_forensicThisFrame) std::fprintf(stderr, "[fgate] %zu stripgate\n", ci);

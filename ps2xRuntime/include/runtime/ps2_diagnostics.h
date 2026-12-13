@@ -14,6 +14,13 @@ inline constexpr bool startupTracingEnabled(int level)
 #endif
 }
 
+/** Returns whether an optional diagnostic was explicitly enabled. */
+inline bool optInTraceEnabled(const char *name)
+{
+    const char *value = std::getenv(name);
+    return value && value[0] && value[0] != '0';
+}
+
 /** Returns whether a periodic diagnostic is enabled, preserving desktop defaults. */
 inline bool periodicTraceEnabled(const char *name)
 {
