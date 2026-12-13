@@ -792,22 +792,33 @@ namespace
     // thread re-uploads a texture a still-pending frame references, and that older frame's draws then sample the newer
     // texels. Every put stamps the cache entry with the generation of the frame being built; the upload carries it into
     // g_glTexGen; at the bind the GL thread compares it with the generation of the list it is rendering. One integer
-    // compare per draw. PS2X_TEXCLOBBER=0 turns it off. Prints the first 12 hits and a summary every 10 s (also when 0).
+    // compare per draw. PS2X_TEXCLOBBER=1 enables it. Prints the first 12 hits and a summary every 10 s (also when 0).
     std::unordered_map<uint64_t, uint32_t> g_glTexGen;   // GL thread: generation of the texels currently in each GL texture
     std::atomic<uint64_t> g_pubDispDiag{0};   // [displatchdiag] (gen << 32) | (hint fbp << 16) | live fbp at publish
     uint32_t g_texClobListGen = 0;                       // GL thread: generation of the list whose draws are being issued
-    bool g_texClobOn = [](){ const char *v = std::getenv("PS2X_TEXCLOBBER"); return !(v && v[0] == '0'); }();
-    struct { unsigned long hits = 0, d1 = 0, d2 = 0, d3 = 0, puts = 0, printed = 0; std::unordered_set<uint64_t> keys;
-             std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now(); } g_texClob;
+    /** @return Whether texture generation tracing was enabled at boot. */
+    bool texClobberEnabled()
+    {
+        static const bool enabled = ps2x::optInTraceEnabled("PS2X_TEXCLOBBER");
+        return enabled;
+    }
+    /** @return Whether to sample display registers at publication and presentation. */
+    bool displayLatchTraceEnabled()
+    {
+        static const bool enabled = ps2x::optInTraceEnabled("PS2X_DISPLATCHDIAG");
+        return enabled;
+    }
+    struct { unsigned long hits = 0, d1 = 0, d2 = 0, d3 = 0, printed = 0; std::unordered_set<uint64_t> keys;
+             std::atomic<unsigned long> puts{0}; } g_texClob;
     void texClobberTick()
     {   // GL thread, once per render call: the 10 s summary
-        if (!g_texClobOn) return;
+        static auto lastReport = std::chrono::steady_clock::now();
         const auto now = std::chrono::steady_clock::now();
-        if (now - g_texClob.t0 < std::chrono::seconds(10)) return;
-        g_texClob.t0 = now;
+        if (now - lastReport < std::chrono::seconds(10)) return;
+        lastReport = now;
         std::fprintf(stderr, "[texclobber] 10 s: %lu draws sampled texels newer than their frame (%zu keys; gen delta 1: %lu, 2: %lu, 3+: %lu), %lu texture puts\n",
-                     g_texClob.hits, g_texClob.keys.size(), g_texClob.d1, g_texClob.d2, g_texClob.d3, g_texClob.puts);
-        g_texClob.hits = g_texClob.d1 = g_texClob.d2 = g_texClob.d3 = g_texClob.puts = 0; g_texClob.keys.clear();
+                     g_texClob.hits, g_texClob.keys.size(), g_texClob.d1, g_texClob.d2, g_texClob.d3, g_texClob.puts.exchange(0, std::memory_order_relaxed));
+        g_texClob.hits = g_texClob.d1 = g_texClob.d2 = g_texClob.d3 = 0; g_texClob.keys.clear();
     }
     std::unordered_map<uint64_t, bool> g_texBlack; // texKey -> decoded texture is near-black (stale/empty region in GPU mode)
     std::unordered_map<uint64_t, bool> g_texAlphaBinary; // texKey -> alpha channel is ~binary (0/255): DATE emulation is exact only for these
@@ -5127,8 +5138,11 @@ void GsGpuRenderer::putTexture(uint64_t key, std::vector<uint8_t> rgba, int w, i
     ct.texScale = texScale;
     ct.alphaScale = alphaScale;   // [texreplace]
     ct.decodeSeq = (seqAt >= 0) ? (uint32_t)seqAt : m_writeSeq;   // [decpool]
-    ct.putGen = __atomic_load_n(&g_publishGen, __ATOMIC_RELAXED) + 1u;   // [texclobber] the frame being built (swapFrame publishes it as g_publishGen+1)
-    ++g_texClob.puts;
+    if (texClobberEnabled())
+    {
+        ct.putGen = __atomic_load_n(&g_publishGen, __ATOMIC_RELAXED) + 1u;   // [texclobber] the frame being built (swapFrame publishes it as g_publishGen+1)
+        g_texClob.puts.fetch_add(1, std::memory_order_relaxed);
+    }
     ct.needsUpload = true;
     m_upQueue.push_back(key);   // [upqueue] O(1) here instead of an O(cache) scan per chunk render
     // [texblackrace] g_texBlack is filled on the GL thread (see the s_ups upload pass in
@@ -7424,6 +7438,7 @@ void GsGpuRenderer::swapFrame()
         m_building.clear();
         ++g_publishGen; // a genuinely new frame -> present thread should re-render
         m_lastPubGen.store(g_publishGen, std::memory_order_relaxed);   // [displatch]
+        if (displayLatchTraceEnabled())
         {   // [displatchdiag] what DISPFB says at publish time: the record-side hint and the live register
             extern GS *g_gsWb; uint32_t lf = 0xFFFFu;
             if (g_gsWb) if (const GSRegisters *pr = g_gsWb->privRegsForRecord()) lf = (uint32_t)(pr->dispfb1 & 0x1FFu);
@@ -8599,7 +8614,8 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
           for (size_t i = 3; i < v.size(); i += 64)
               if (v[i] > 32 && v[i] < 224) { binA = false; break; }
           g_texAlphaBinary[u.key] = binA; }
-        glUploadOne(u); g_glTexGen[u.key] = u.gen;   // [texclobber]
+        glUploadOne(u);
+        if (texClobberEnabled()) g_glTexGen[u.key] = u.gen;   // [texclobber]
     }
     if (!s_ups.empty())
     {
@@ -9030,6 +9046,7 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
             const bool latched = s_dispLatch && m_presentGen > 1u && static_cast<uint32_t>(latch >> 32) == flipGen && ((latch >> 16) & 0xFFFFu) != 0u;
             const uint32_t fbp = latched ? static_cast<uint32_t>(latch & 0xFFFFu) : liveFbp;
             const uint32_t fbw = latched ? static_cast<uint32_t>((latch >> 16) & 0xFFFFu) : liveFbw;
+            if (displayLatchTraceEnabled())
             {
                 static unsigned long s_n = 0, s_lat = 0, s_diff = 0; static auto s_t = std::chrono::steady_clock::now();
                 ++s_n; if (latched) { ++s_lat; if (liveFbp != 0xFFFFFFFFu && liveFbp != fbp) ++s_diff; }
@@ -9044,10 +9061,10 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
             // [displatch] the pick below must use THIS present's value: m_hintDisplayFbp is also written by the record side at
             // every flip, and one landing between the line above and the pick would swap the buffer back to the live one
             hintFbpNow = (fbp != 0xFFFFFFFFu && fbw) ? fbp : m_hintDisplayFbp;
+            if (displayLatchTraceEnabled())
             {   // [displatchdiag] PS2X_DISPLATCHDIAG=1: one line per second with every input of the decision
-                static const bool s_dd = [](){ const char *v = std::getenv("PS2X_DISPLATCHDIAG"); return v && v[0] && v[0] != '0'; }();
                 static auto s_td = std::chrono::steady_clock::now();
-                if (s_dd && std::chrono::steady_clock::now() - s_td >= std::chrono::seconds(1))
+                if (std::chrono::steady_clock::now() - s_td >= std::chrono::seconds(1))
                 {
                     s_td = std::chrono::steady_clock::now();
                     extern std::atomic<unsigned long> g_ps2xDispFlipHookCalls, g_ps2xDispPrivCalls;
@@ -10055,7 +10072,12 @@ unsigned int GsGpuRenderer::renderAndGetTextureId(int fbWidth, int fbHeight)
     // diagnostics scramble indices).
     const bool listBoundsValid = reorderBuf.empty() && !listStarts.empty();
     size_t nextListBoundary = 0;
-    g_texClobListGen = listGens.empty() ? 0u : listGens[0]; texClobberTick();   // [texclobber]
+    const bool traceTextures = texClobberEnabled();
+    if (traceTextures)
+    {
+        g_texClobListGen = listGens.empty() ? 0u : listGens[0];
+        texClobberTick();   // [texclobber]
+    }
     // ---- Completed-frame latch (PS2X_FRONTLATCH=0 disables) ----
     // Per list: which scene buffer (f0/f112) it predominantly draws. A frame COMPLETES at
     // the boundary where this switches buffers; latch a copy of the finished one there.
@@ -11689,7 +11711,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
         if (ti == 0 && listBoundsValid && nextListBoundary < listStarts.size() && ci == listStarts[nextListBoundary])   // [drawbatch] first triangle of the command
         {
             ++nextListBoundary;
-            if (nextListBoundary - 1 < listGens.size()) g_texClobListGen = listGens[nextListBoundary - 1];   // [texclobber]
+            if (traceTextures && nextListBoundary - 1 < listGens.size()) g_texClobListGen = listGens[nextListBoundary - 1];   // [texclobber]
             if (groundShadowOn() && !m_chunkMode && !m_segMode && nextListBoundary < listGens.size() + 1 && nextListBoundary - 1 < listGens.size()) g_curGen = listGens[nextListBoundary - 1];   // [groundshadow] v10
             if (depthOn && ci != 0)
             {
@@ -14786,7 +14808,7 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
                 static int n = 0; if (n < 12) { ++n; std::fprintf(stderr, "[evictdraw] DRAW of just-evicted key: dest f%u srcTbp %u psm %u %dx%d tri=%d\n", c.destFbp, c.srcTbp0, c.srcPsm, c.srcTexW, c.srcTexH, (int)c.isTriangle); }
             }
             auto it = gaServed ? g_glTex.end() : g_glTex.find(c.texKey);   // [gpualias] served draws keep the view texture
-            if (g_texClobOn && !gaServed && it != g_glTex.end() && listBoundsValid && g_texClobListGen != 0u)
+            if (traceTextures && !gaServed && it != g_glTex.end() && listBoundsValid && g_texClobListGen != 0u)
             {   // [texclobber] this draw's frame was published at g_texClobListGen; the texels bound now were put in gen gi->second
                 auto gi = g_glTexGen.find(c.texKey);
                 if (gi != g_glTexGen.end() && gi->second > g_texClobListGen)
