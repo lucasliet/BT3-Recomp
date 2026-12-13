@@ -7,6 +7,7 @@
 // g_bt3FrameCount. The table is a direct-mapped array over the EE code range, so the per-store cost is a few
 // loads; expect the guest to run several times slower while it is on.
 #include "ps2_runtime.h"
+#include "runtime/ps2_diagnostics.h"
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -394,6 +395,16 @@ namespace
     std::atomic<const R5900Context *> g_hsCtx{nullptr};
     std::atomic<uint64_t> g_hsFloat{0}, g_hsIntSkip{0}, g_hsIntPass{0};
     uint64_t g_hsLastReport = 0;
+
+    /**
+     * Checks the half-step diagnostic opt-in without reading it before boot environment setup.
+     * @return true only when PS2X_HSLOG is explicitly enabled
+     */
+    bool hsLogEnabled()
+    {
+        static const bool enabled = ps2x::optInTraceEnabled("PS2X_HSLOG");
+        return enabled;
+    }
 }
 uint32_t ps2HalfStepWrite(uint8_t *rdram, uint32_t guestAddr, uint32_t size, uint32_t value, const R5900Context *ctx)
 {
@@ -412,8 +423,8 @@ uint32_t ps2HalfStepWrite(uint8_t *rdram, uint32_t guestAddr, uint32_t size, uin
                 const int32_t v = (int32_t)value;
                 if (v > 0 && v <= 100000)
                 {
-                    if (g_hsAddrLog < 6) { ++g_hsAddrLog; std::fprintf(stderr, "[halfstep] duration 0x%x doubled %d -> %d (frame %u)\n", aa, v, v * 2, fr); }
-                    g_hsFloat.fetch_add(1, std::memory_order_relaxed);
+                    if (hsLogEnabled() && g_hsAddrLog < 6) { ++g_hsAddrLog; std::fprintf(stderr, "[halfstep] duration 0x%x doubled %d -> %d (frame %u)\n", aa, v, v * 2, fr); }
+                    if (hsLogEnabled()) g_hsFloat.fetch_add(1, std::memory_order_relaxed);
                     return (uint32_t)(v * 2);
                 }
             }
@@ -460,7 +471,8 @@ uint32_t ps2HalfStepWrite(uint8_t *rdram, uint32_t guestAddr, uint32_t size, uin
             if (comp + 16u < 32u * 1024u * 1024u) std::memcpy(&clip, rdram + comp + 0xC, 4);
             if (clip != it->second) return value;
         }
-        f *= 0.5f; uint32_t bits; std::memcpy(&bits, &f, 4); g_hsFloat.fetch_add(1, std::memory_order_relaxed);
+        f *= 0.5f; uint32_t bits; std::memcpy(&bits, &f, 4); if (hsLogEnabled()) g_hsFloat.fetch_add(1, std::memory_order_relaxed);
+        if (hsLogEnabled())
         {   // the anim block is at component+0xB40 and the speed at +0x140 of it: log the clip id [component+0xC]
             static uint16_t *s_hLog = [](){ return new uint16_t[(kEnd - kBase) >> 2](); }();
             static const uint32_t s_hFrom = [](){ const char *v = std::getenv("PS2X_HSLOG_FROM"); return v && v[0] ? (uint32_t)std::strtoul(v, nullptr, 10) : 0u; }();
@@ -477,7 +489,7 @@ uint32_t ps2HalfStepWrite(uint8_t *rdram, uint32_t guestAddr, uint32_t size, uin
         if (size != 4) return value;
         const int32_t v = (int32_t)value;
         if (v <= 0 || v > 100000) return value;
-        g_hsFloat.fetch_add(1, std::memory_order_relaxed);
+        if (hsLogEnabled()) g_hsFloat.fetch_add(1, std::memory_order_relaxed);
         return (uint32_t)(v * 2);
     }
     const uint32_t old = readOld(rdram, a, size);
@@ -486,11 +498,16 @@ uint32_t ps2HalfStepWrite(uint8_t *rdram, uint32_t guestAddr, uint32_t size, uin
     // of more than one frame is a one-shot event (a flag set, a state advance, a timer armed) and must land
     // unmodified: skipping it on an odd frame LOSES it (the half2 freeze: the fight intro polled a flag whose
     // one increment fell on an odd frame). The first tick after a gap therefore passes through at full rate.
-    static uint16_t *s_siteLog = [](){ return new uint16_t[(kEnd - kBase) >> 2](); }();   // [halfstep] per-site log cap
-    // PS2X_HSLOG_FROM=<frame>: the per-site cap (60 lines) is spent in the first second of a fight; this starts the
-    // count at a later frame so a sequence deep in the fight (a transformation) can be read. Same cap after it.
-    static const uint32_t s_logFrom = [](){ const char *v = std::getenv("PS2X_HSLOG_FROM"); return v && v[0] ? (uint32_t)std::strtoul(v, nullptr, 10) : 0u; }();
-    auto logOk = [&](uint32_t p) { if (frame < s_logFrom) return false; uint16_t &n = s_siteLog[(p - kBase) >> 2]; return n < 60u ? (++n, true) : false; };
+    auto logOk = [&](uint32_t p) {
+        if (!hsLogEnabled()) return false;
+        static uint16_t *s_siteLog = [](){ return new uint16_t[(kEnd - kBase) >> 2](); }();   // [halfstep] per-site log cap
+        // PS2X_HSLOG_FROM=<frame>: the per-site cap (60 lines) is spent in the first second of a fight; this starts the
+        // count at a later frame so a sequence deep in the fight (a transformation) can be read. Same cap after it.
+        static const uint32_t s_logFrom = [](){ const char *v = std::getenv("PS2X_HSLOG_FROM"); return v && v[0] ? (uint32_t)std::strtoul(v, nullptr, 10) : 0u; }();
+        if (frame < s_logFrom) return false;
+        uint16_t &n = s_siteLog[(p - kBase) >> 2];
+        return n < 60u ? (++n, true) : false;
+    };
     HsEntry &e = g_hsLast[((a * 2654435761u) ^ (pc * 40503u)) >> (32u - kHsBits)];
     uint32_t last = 0xFFFF0000u;
     if (e.addr == a && e.pc == pc) last = e.frame;
@@ -513,7 +530,7 @@ uint32_t ps2HalfStepWrite(uint8_t *rdram, uint32_t guestAddr, uint32_t size, uin
         const int64_t d = n - o;
         if (d > -2 && d < 2) return value;
         const int64_t h = o + d / 2;
-        g_hsFloat.fetch_add(1, std::memory_order_relaxed);
+        if (hsLogEnabled()) g_hsFloat.fetch_add(1, std::memory_order_relaxed);
         return (uint32_t)h & ((size == 1) ? 0xFFu : (size == 2) ? 0xFFFFu : 0xFFFFFFFFu);
     }
     if (k == 3)
@@ -537,7 +554,7 @@ uint32_t ps2HalfStepWrite(uint8_t *rdram, uint32_t guestAddr, uint32_t size, uin
         const uint32_t limit = size == 1 ? 0x7Fu : size == 2 ? 0x7FFFu : 0x7FFFFFFFu;
         if ((uint32_t)doubled > limit) { e.val = value; return value; }
         e.val = (uint32_t)doubled;
-        g_hsOneShot.fetch_add(1, std::memory_order_relaxed);
+        if (hsLogEnabled()) g_hsOneShot.fetch_add(1, std::memory_order_relaxed);
         if (logOk(pc))
             std::fprintf(stderr, "[halfstep-mod] d pc=0x%06x addr=0x%x armed=%d first-tick %d -> stored %d frame=%u\n", pc, a, o, n, doubled, frame);
         return (uint32_t)doubled;
@@ -545,7 +562,7 @@ uint32_t ps2HalfStepWrite(uint8_t *rdram, uint32_t guestAddr, uint32_t size, uin
     // [ucount] 'u' run position since the first store after a gap (bit 31 = the decision taken for this frame)
     if (k == 2 && firstAfterGap) e.val = 0u;
     // an address this site did not touch on the previous frame (or never): a one-shot event, land it unmodified
-    if (firstAfterGap) { g_hsOneShot.fetch_add(1, std::memory_order_relaxed); return value; }
+    if (firstAfterGap) { if (hsLogEnabled()) g_hsOneShot.fetch_add(1, std::memory_order_relaxed); return value; }
     if (k == 1)
     {
         if (size != 4u) return value;
@@ -558,13 +575,13 @@ uint32_t ps2HalfStepWrite(uint8_t *rdram, uint32_t guestAddr, uint32_t size, uin
         if (fn == 0.0f) return value;
         const float h = fo + (fn - fo) * 0.5f;
         uint32_t bits; std::memcpy(&bits, &h, 4);
-        g_hsFloat.fetch_add(1, std::memory_order_relaxed);
+        if (hsLogEnabled()) g_hsFloat.fetch_add(1, std::memory_order_relaxed);
         if (logOk(pc))
             std::fprintf(stderr, "[halfstep-mod] f pc=0x%06x addr=0x%x old=%g new=%g stored=%g frame=%u\n", pc, a, fo, fn, h, frame);
         return bits;
     }
     // integer counter: keep the old value on alternate render frames -- unless the site runs at half rate already ([uparity])
-    if (e.halfRate) { g_hsOneShot.fetch_add(1, std::memory_order_relaxed); return value; }
+    if (e.halfRate) { if (hsLogEnabled()) g_hsOneShot.fetch_add(1, std::memory_order_relaxed); return value; }
     // [ucount] The skip pattern is phased from the sequence's own start, not from the absolute frame parity: the
     // first store after a gap lands (a one-shot increment must not be lost), then the next TWO consecutive-frame
     // stores are skipped, then every other one. A count to N therefore takes exactly 2N frames for N >= 2
@@ -580,8 +597,8 @@ uint32_t ps2HalfStepWrite(uint8_t *rdram, uint32_t guestAddr, uint32_t size, uin
     }
     if (logOk(pc))
         std::fprintf(stderr, "[halfstep-mod] i pc=0x%06x addr=0x%x old=%d new=%d %s frame=%u\n", pc, a, sext(old, size), sext(value, size), skip ? "SKIPPED" : "passed", frame);
-    if (skip) { g_hsIntSkip.fetch_add(1, std::memory_order_relaxed); return old; }
-    g_hsIntPass.fetch_add(1, std::memory_order_relaxed);
+    if (skip) { if (hsLogEnabled()) g_hsIntSkip.fetch_add(1, std::memory_order_relaxed); return old; }
+    if (hsLogEnabled()) g_hsIntPass.fetch_add(1, std::memory_order_relaxed);
     return value;
 }
 void ps2HalfStepWrite128(uint8_t *rdram, uint32_t guestAddr, uint64_t &lo, uint64_t &hi, const R5900Context *ctx)
@@ -598,7 +615,7 @@ void ps2HalfStepWrite128(uint8_t *rdram, uint32_t guestAddr, uint64_t &lo, uint6
     uint32_t last = 0xFFFF0000u;
     if (e.addr == a && e.pc == pc) last = e.frame;
     e.addr = a; e.pc = pc; e.frame = frame;
-    if (frame - last > 1u) { g_hsOneShot.fetch_add(1, std::memory_order_relaxed); return; }
+    if (frame - last > 1u) { if (hsLogEnabled()) g_hsOneShot.fetch_add(1, std::memory_order_relaxed); return; }
     uint32_t oldv[4]; std::memcpy(oldv, rdram + a, 16);
     uint32_t nw[4] = { (uint32_t)lo, (uint32_t)(lo >> 32), (uint32_t)hi, (uint32_t)(hi >> 32) };
     bool any = false;
@@ -611,7 +628,7 @@ void ps2HalfStepWrite128(uint8_t *rdram, uint32_t guestAddr, uint64_t &lo, uint6
         std::memcpy(&nw[i], &h, 4); any = true;
     }
     if (!any) return;
-    g_hsFloat.fetch_add(1, std::memory_order_relaxed);
+    if (hsLogEnabled()) g_hsFloat.fetch_add(1, std::memory_order_relaxed);
     lo = (uint64_t)nw[0] | ((uint64_t)nw[1] << 32); hi = (uint64_t)nw[2] | ((uint64_t)nw[3] << 32);
 }
 // [fps60] the overlay's switch. The site table ships as a data file next to the runner (the build
@@ -735,7 +752,7 @@ void ps2HalfStepFrame(const R5900Context *ctx)
         std::fprintf(stderr, "[fps60] %s%s\n", want ? "ON (step 1 + pacing table)" : "OFF (30 fps)", (s_now && active) ? " -- MID-FIGHT" : "");
     }
     g_ps2HalfStep.store(active && g_ps2VStepMode.load(std::memory_order_relaxed) ? 1 : 0, std::memory_order_relaxed);
-    if (fr - g_hsLastReport >= 600u)
+    if (hsLogEnabled() && fr - g_hsLastReport >= 600u)
     {
         g_hsLastReport = fr;
         std::fprintf(stderr, "[halfstep] frame %llu: float halved %llu, int skipped %llu / passed %llu, one-shot passthrough %llu\n", (unsigned long long)fr,
