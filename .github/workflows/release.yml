@@ -128,6 +128,11 @@ jobs:
         run: scripts/ps5/setup-toolchain.sh --offline
       - name: Build the PS5 MPEG-2 SDK
         run: bash scripts/ps5/build-mpeg2-sdk.sh
+      - name: Test the PS5 helper scripts
+        run: |
+          uv run --no-project python -m unittest discover -s scripts/ps5/tests -p 'test_*.py'
+          bash scripts/ps5/test-diagnostics.sh
+          bash scripts/ps5/test-fiber-asm.sh
       - name: Configure
         run: scripts/ps5/configure.sh
       - name: Build the PS5 runtime

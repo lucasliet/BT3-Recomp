@@ -91,20 +91,27 @@ If FTP uses a custom port, replace `2121` in the check and pass the port to the
 deploy script.
 
 ```sh
-uv run --no-project python games/bt3/setup.py "$ISO" --gen-only
-scripts/ps5/setup-toolchain.sh
-scripts/ps5/build-gl-sdk.sh
-bash scripts/ps5/build-mpeg2-sdk.sh
-scripts/ps5/configure.sh
-cmake --build build-ps5 --target ps2x_ps5_title -j "$(nproc)"
-scripts/ps5/stage-game-data.sh "$ISO"
+scripts/ps5/build.sh "$ISO"
 ```
 
-The first step generates game code from your disc. The next three prepare the PS5
-toolchain, graphics libraries and opening movie decoder under `.toolchain/ps5/`.
-If the compiler runs out of memory, replace `-j "$(nproc)"` with `-j 4`.
-The last step checks the US executable and assembles `dist/ps5/PPSA91678/`.
-This directory contains your game and must not be redistributed.
+This single command checks dependencies, generates game code, prepares the toolchain,
+graphics libraries and MPEG-2 decoder, compiles the title, checks the US executable and
+assembles `dist/ps5/PPSA91678/`. Keep this directory private: it contains your game.
+
+Useful options:
+
+- `scripts/ps5/build.sh --dry-run "$ISO"` prints every command without changing files
+  or uploading anything.
+- `scripts/ps5/build.sh --install-deps "$ISO"` asks the existing setup tool to install
+  missing Linux dependencies. The package manager may request your password. Install
+  `uv` first and use the Ubuntu package list above if automatic installation is unavailable.
+- `scripts/ps5/build.sh --jobs 4 "$ISO"` limits parallelism when memory is limited.
+  `PS2X_BUILD_JOBS=4` is also supported.
+- `scripts/ps5/build.sh "$ISO" "$PS5"` builds and then deploys. **Close the game first.**
+  The default without a PS5 address only prepares the files.
+
+Repeat the same command after source changes. Existing toolchains and SDKs are reused;
+rerun after updating the pinned dependencies in `scripts/ps5/packages.lock`.
 
 ## Install on the console
 

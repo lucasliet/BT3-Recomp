@@ -27,19 +27,13 @@ The following Windows and Mac routes have not been verified on hardware:
 ```sh
 ISO="/path/to/bt3-usa.iso"
 PS5="192.168.1.50"
-uv run --no-project python games/bt3/setup.py "$ISO" --gen-only
-scripts/ps5/setup-toolchain.sh
-scripts/ps5/build-gl-sdk.sh
-bash scripts/ps5/build-mpeg2-sdk.sh
-scripts/ps5/configure.sh
-cmake --build build-ps5 --target ps2x_ps5_title -j "$(nproc)"
-scripts/ps5/stage-game-data.sh "$ISO"
-scripts/ps5/deploy.sh "$PS5" dist/ps5/PPSA91678
+scripts/ps5/build.sh "$ISO" "$PS5"
 ```
 
-The scripts prepare `dist/ps5/PPSA91678/` and upload it to `/data/homebrew/PPSA91678/`.
-The ISO goes to `data/game.iso` automatically, alongside `data/SLUS_216.78` and
-`data/BIN/DBZP.BIN`. Wait for ShadowMountPlus to rescan, then open **BT3 Recomp**
+The build script prepares `dist/ps5/PPSA91678/` and deploys it to `/data/homebrew/PPSA91678/`.
+Run `scripts/ps5/build.sh --dry-run "$ISO"` to inspect the commands without changing files,
+or `--jobs 4` before the ISO to limit parallelism. The ISO goes to `data/game.iso` automatically,
+alongside `data/SLUS_216.78` and `data/BIN/DBZP.BIN`. Wait for ShadowMountPlus to rescan, then open **BT3 Recomp**
 from Games. Press **Options** for Start and **touchpad + Options** for settings.
 No `ps2x_env.txt` is required. On first launch, choose **New Game** and **Yes**
 to create a save on memory card slot 1.

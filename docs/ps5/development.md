@@ -23,6 +23,7 @@ and boots the game directly at 1920×1080 without the desktop front-end.
 
 ```sh
 bash scripts/ps5/test-fiber-asm.sh
+bash scripts/ps5/test-diagnostics.sh
 uv run --no-project python -m unittest discover -s scripts/ps5/tests -p 'test_*.py'
 scripts/check-no-game-content.sh
 ```

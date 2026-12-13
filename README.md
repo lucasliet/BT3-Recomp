@@ -29,14 +29,7 @@ repository. Open a terminal in the project root.
 ISO="/path/to/bt3-usa.iso"
 PS5="192.168.1.50"
 
-uv run --no-project python games/bt3/setup.py "$ISO" --gen-only
-scripts/ps5/setup-toolchain.sh
-scripts/ps5/build-gl-sdk.sh
-bash scripts/ps5/build-mpeg2-sdk.sh
-scripts/ps5/configure.sh
-cmake --build build-ps5 --target ps2x_ps5_title -j "$(nproc)"
-scripts/ps5/stage-game-data.sh "$ISO"
-scripts/ps5/deploy.sh "$PS5" dist/ps5/PPSA91678
+scripts/ps5/build.sh "$ISO" "$PS5"
 ```
 
 The scripts prepare the disc files and install the game in `/data/homebrew/PPSA91678/`.
