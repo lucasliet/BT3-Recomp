@@ -69,6 +69,8 @@ struct PS2AudioBackend::Impl
     std::vector<TrackedSound> activeSounds;
     // Open host streams for the streaming-PCM path, keyed by streamId.
     std::unordered_map<uint32_t, ps2x_audio::Stream> streams;
+    uint32_t pairOpenRate = 0;
+    bool pairOpenFailed = false;
     // PCM that is still inside the host device rather than in StreamState::ring.
     std::unordered_map<uint32_t, DeviceProgress> deviceProgress;
 };
@@ -582,12 +584,11 @@ void PS2AudioBackend::serviceStreams()
         // at the wrong speed (BGM at double speed after the 48 kHz movie). Reopen when the rate
         // actually changes; st.sampleRate is already tracked per stream, only the device was
         // sticky.
-        static uint32_t s_pairOpenRate = 0u;
         auto pairIt = m_impl->streams.find(kPairKey);
-        if (pairIt != m_impl->streams.end() && L.sampleRate != 0u && L.sampleRate != s_pairOpenRate)
+        if (pairIt != m_impl->streams.end() && L.sampleRate != 0u && L.sampleRate != m_impl->pairOpenRate)
         {
             std::fprintf(stderr, "[sndplay] t=%.1fs pair rate %u -> %u, reopening device\n", tNow,
-                         s_pairOpenRate, L.sampleRate);
+                         m_impl->pairOpenRate, L.sampleRate);
             ps2x_audio::closeStream(pairIt->second);
             m_impl->streams.erase(pairIt);
             L.started = R.started = false;
@@ -595,14 +596,29 @@ void PS2AudioBackend::serviceStreams()
         }
         if (m_impl->streams.find(kPairKey) == m_impl->streams.end())
         {
-            m_impl->streams[kPairKey] = ps2x_audio::openStream(L.sampleRate, 2, kStreamChunkFrames);
-            L.opened = R.opened = true;
-            m_impl->deviceProgress[kLeftId] = {};
-            m_impl->deviceProgress[kRightId] = {};
-            s_pairOpenRate = L.sampleRate;
-            std::fprintf(stderr, "[sndplay] t=%.1fs opened STEREO PAIR (streams 0+1) rate=%u\n", tNow, L.sampleRate);
+            const auto stream = ps2x_audio::openStream(L.sampleRate, 2, kStreamChunkFrames);
+            if (stream)
+            {
+                m_impl->streams.emplace(kPairKey, stream);
+                L.opened = R.opened = true;
+                m_impl->deviceProgress[kLeftId] = {};
+                m_impl->deviceProgress[kRightId] = {};
+                m_impl->pairOpenRate = L.sampleRate;
+                m_impl->pairOpenFailed = false;
+                std::fprintf(stderr, "[sndplay] t=%.1fs opened STEREO PAIR (streams 0+1) rate=%u\n", tNow, L.sampleRate);
+            }
+            else if (!m_impl->pairOpenFailed)
+            {
+                m_impl->pairOpenFailed = true;
+                std::fprintf(stderr, "[audio] Cannot open stereo stream at %u Hz; keeping PCM for retry\n", L.sampleRate);
+            }
         }
-        const ps2x_audio::Stream s = m_impl->streams[kPairKey];
+    }
+    if (const auto pair = m_impl->streams.find(kPairKey); paired && pair != m_impl->streams.end())
+    {
+        StreamState &L = itL->second;
+        StreamState &R = itR->second;
+        const ps2x_audio::Stream s = pair->second;
 
         // Both sides must have a full sub-buffer; the pair advances in lockstep or not at all.
         if (!L.started)
