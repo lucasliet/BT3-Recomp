@@ -1,6 +1,7 @@
 #include "runtime/ps2_seamprobe.h"  // [kickprobe]
 #include "ps2_waitprof.h"   // [waitprof]
 #include "runtime/ps2_memory.h"
+#include "runtime/ps2_diagnostics.h"
 #include "runtime/ps2_statesync.h"   // [statesync]
 #include "runtime/ps2_gs_pgs.h"   // [pgs]
 #include "runtime/ps2_seamvk.h"   // [standalone] the native renderer's display block
@@ -2732,6 +2733,8 @@ void PS2Memory::kickWorkerLoop()
                 s_accNs = 0;
             }
         }
+        static const bool traceQueue = ps2x::periodicTraceEnabled("PS2X_FRAMEPROF");
+        if (traceQueue)
         {
             // Worker-thread-only heartbeat (no locking needed for the statics).
             static uint64_t s_jobs = 0, s_swaps = 0;

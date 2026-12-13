@@ -6,6 +6,7 @@ extern "C" void ps2xWinCrashHandlerInstall();   // ps2_win_timer.cpp: [wincrash]
 extern "C" void ps2xWinHostInfo();             // ps2_win_timer.cpp: [host] cpu / clock / core count
 #endif
 #include "runtime/ps2_gs_gpu_renderer.h"
+#include "runtime/ps2_diagnostics.h"
 #include "runtime/ps2_fiber.h"   // [fibers]
 #include "games_database.h"
 #if !defined(PLATFORM_VITA)
@@ -39,8 +40,6 @@ extern "C" void ps2xWinHostInfo();             // ps2_win_timer.cpp: [host] cpu 
 #if defined(__PS5__)
 extern "C" void ps5_boot_trace(const char *step);   // src/platform/ps5/ps5_boot_trace.c
 extern "C" void ps5_log_main_started(void);          // src/platform/ps5/ps5_log.c
-extern "C" void ps5_log_clock_cost(void);            // src/platform/ps5/ps5_clock_probe.c
-extern "C" void ps5_log_alloc_cost(void);            // src/platform/ps5/ps5_alloc_probe.c
 #endif
 
 namespace
@@ -600,8 +599,6 @@ int main(int argc, char *argv[])
     setupTerminateLogger();
 #if defined(__PS5__)
     ps5_log_main_started();
-    ps5_log_clock_cost();
-    ps5_log_alloc_cost();
 #endif
     bootStep("main entered");
     ps2xFiberSelfTest();   // [fibers] PS2X_FIBERTEST=1: prove the primitive on this toolchain
@@ -736,7 +733,7 @@ int main(int argc, char *argv[])
                     setenv(name, "1", 0);
             };
 
-            if (lvl >= 1) { enable("PS2X_PROFILE"); enable("PS2X_MCLOG"); enable("PS2X_SCHED_DEBUG"); }
+            if (ps2x::startupTracingEnabled(lvl)) { enable("PS2X_PROFILE"); enable("PS2X_MCLOG"); enable("PS2X_SCHED_DEBUG"); }
             if (lvl >= 2) { enable("PS2X_FTSPIKE"); enable("PS2X_FIGHTPROBE"); enable("PS2X_REVEAL_HIDDEN_MENU_ENTRY"); }
             if (lvl >= 3) { enable("PS2X_FRAMEPROF"); enable("PS2X_CAMPROBE"); }
 

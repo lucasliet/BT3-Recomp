@@ -1,4 +1,5 @@
 #include "runtime/ps2_gif_arbiter.h"
+#include "runtime/ps2_diagnostics.h"
 #include "runtime/ps2_seamprobe.h"   // [pktoracle]
 #include "runtime/ps2_seamvk.h"   // [seamvk]
 #include "runtime/ps2_gs_pgs.h"
@@ -16,6 +17,20 @@ extern std::atomic<uint64_t> g_bt3FrameCount;   // [pktoracle] the game frame
 
 namespace
 {
+/** Returns whether queue contention should be timed and reported. */
+bool traceGifLocks()
+{
+#if defined(__PS5__)
+    static const bool enabled = ps2x::periodicTraceEnabled("PS2X_GIFLOCKSTAT");
+#else
+    static const bool enabled = [] {
+        const char *value = std::getenv("PS2X_GIFLOCKSTAT");
+        return !value || value[0] != '0';
+    }();
+#endif
+    return enabled;
+}
+
 // [giflock] lock the queue, counting only the acquisitions that actually had to wait, so the cost of the
 // lock is measured instead of guessed ([giflock] line every 5 s; PS2X_GIFLOCKSTAT=0 silences it).
 struct CountedLock
@@ -24,6 +39,11 @@ struct CountedLock
     CountedLock(std::mutex &mm, std::atomic<uint64_t> &waits, std::atomic<uint64_t> &ns) : m(mm)
     {
         if (m.try_lock()) return;
+        if (!traceGifLocks())
+        {
+            m.lock();
+            return;
+        }
         const auto t0 = std::chrono::steady_clock::now();
         m.lock();
         ns.fetch_add((uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(), std::memory_order_relaxed);
@@ -170,7 +190,6 @@ uint32_t GifArbiter::pending() const { return m_lanes[t_gifWorkerLane ? 1 : 0].p
 void GifArbiter::takeQueue(GifArbiterBatch &out)
 {   // [vu1pipe] the ordering drain() applies, without processing
     static const bool s_sort = [](){ const char *v = std::getenv("PS2X_GIF_SORT"); return v && v[0] && v[0] != '0'; }();
-    static const bool s_stat = [](){ const char *v = std::getenv("PS2X_GIFLOCKSTAT"); return !(v && v[0] == '0'); }();
     Lane &ln = lane();
     std::vector<GifArbiterPacket> &q = ln.queue;
     CountedLock lk(m_qMtx, m_lockWaits, m_lockWaitNs);
@@ -197,7 +216,7 @@ void GifArbiter::takeQueue(GifArbiterBatch &out)
         out.arenas.push_back(std::move(arena));
     }
     ln.pending.store(0u, std::memory_order_relaxed);
-    if (s_stat)
+    if (traceGifLocks())
     {
         static auto s_t0 = std::chrono::steady_clock::now(); static uint64_t s_w0 = 0, s_n0 = 0;
         const auto now = std::chrono::steady_clock::now();

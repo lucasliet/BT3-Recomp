@@ -1,5 +1,6 @@
 #include "ps2_waitprof.h"   // [waitprof]
 #include "runtime/ps2_guestprof.h"
+#include "runtime/ps2_diagnostics.h"
 #include "runtime/ps2_fiber.h"   // [fibers]
 #include <deque>
 #include "runtime/ps2_netplay.h"
@@ -9406,8 +9407,10 @@ void PS2Runtime::run()
                 // [perf] The stutter percentiles are the diagnostic bugs 4 and 5 need, but they are
                 // noise on a line that prints unconditionally, so they ride the existing opt-in gate.
                 static const bool s_frameProf = [](){ const char *v = std::getenv("PS2X_FRAMEPROF"); return !(v && v[0] && v[0] == '0'); }();
+                static const bool traceFrames = ps2x::periodicTraceEnabled("PS2X_FRAMEPROF");
                 // [logstream] fprintf, NOT std::cerr: the console redirects stderr to the log. This is
                 // the whole always-on perf readout, and it was reaching nobody.
+                if (traceFrames)
                 {
                     std::ostringstream o;
                     o << "[fps] GAME=" << (double)((gameFrames - s_lastGameFrames) / dt)

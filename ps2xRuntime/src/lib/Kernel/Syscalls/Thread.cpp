@@ -3,6 +3,7 @@
 #include "ps2_runtime_macros.h"
 #include "Common.h"
 #include "Thread.h"
+#include "runtime/ps2_diagnostics.h"
 
 extern std::atomic<uint32_t> g_bt3StateLive; // [eeround2] gate (ps2_runtime.cpp)
 
@@ -1113,10 +1114,14 @@ namespace ps2_syscalls
             return;
         }
 
-        static std::atomic<uint32_t> s_wakeDbg{0};
-        uint32_t wn = s_wakeDbg.fetch_add(1);
-        if (wn < 200u || (wn % 200u) == 0u)
-            std::cerr << "[wake] n=" << wn << " caller=" << g_currentThreadId << " target=" << tid << std::endl;
+        static const bool traceWake = ps2x::periodicTraceEnabled("PS2X_SCHED_DEBUG");
+        if (traceWake)
+        {
+            static std::atomic<uint32_t> s_wakeDbg{0};
+            uint32_t wn = s_wakeDbg.fetch_add(1);
+            if (wn < 200u || (wn % 200u) == 0u)
+                std::cerr << "[wake] n=" << wn << " caller=" << g_currentThreadId << " target=" << tid << std::endl;
+        }
 
         int newWakeupCount = 0;
         int statusAfter = THS_DORMANT;
