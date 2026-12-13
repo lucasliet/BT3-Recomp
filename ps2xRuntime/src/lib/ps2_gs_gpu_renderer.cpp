@@ -2527,7 +2527,8 @@ void GsGpuRenderer::flushPageToVram(uint32_t fbp)
 {
     {   // [gpualias] flush diagnostics for the edge-map page
         static const int s_gx = [](){ const char *v = std::getenv("PS2X_GPUALIAS"); return v && v[0] ? std::atoi(v) : 0; }();
-        if (s_gx >= 4 && fbp == 336u)
+        static const bool traceAlias = ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG");
+        if (traceAlias && s_gx >= 4 && fbp == 336u)
         {
             static unsigned long n = 0;
             if (++n <= 12 || (n % 200ul) == 0ul)
@@ -3274,8 +3275,12 @@ void GsGpuRenderer::flushPageToVram(uint32_t fbp)
                 {
                     ps2xWritebackToVramMasked(336u, 8u, 0x02u, 512, 448, (const uint32_t *)vi.data, 0u);
                     gsUnloadImage(vi);
-                    static int n = 0;
-                    if (n++ < 4) std::fprintf(stderr, "[gpualias] view->VRAM writeback (CT16-reader flush of f336)\n");
+                    static const bool traceAlias = ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG");
+                    if (traceAlias)
+                    {
+                        static int n = 0;
+                        if (n++ < 4) std::fprintf(stderr, "[gpualias] view->VRAM writeback (CT16-reader flush of f336)\n");
+                    }
                 }
             }
         }
@@ -5749,9 +5754,13 @@ static bool gaExecAliasPass(const GsGpuRenderer::DrawCmd &c)
                     bt3SetTextureFilter(gaPal, TEXTURE_FILTER_POINT);
                 }
                 else bt3UpdateTexture(gaPal, g_gaClutData);
-                static int n = 0;
-                if (n++ < 2) std::fprintf(stderr, "[gpualias] SW palette seq %u: [0]=%08x [1]=%08x [3]=%08x [16]=%08x [64]=%08x [128]=%08x [255]=%08x\n",
-                                          seq, g_gaClutData[0], g_gaClutData[1], g_gaClutData[3], g_gaClutData[16], g_gaClutData[64], g_gaClutData[128], g_gaClutData[255]);
+                static const bool traceAlias = ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG");
+                if (traceAlias)
+                {
+                    static int n = 0;
+                    if (n++ < 2) std::fprintf(stderr, "[gpualias] SW palette seq %u: [0]=%08x [1]=%08x [3]=%08x [16]=%08x [64]=%08x [128]=%08x [255]=%08x\n",
+                                              seq, g_gaClutData[0], g_gaClutData[1], g_gaClutData[3], g_gaClutData[16], g_gaClutData[64], g_gaClutData[128], g_gaClutData[255]);
+                }
             }
             pal = (gaPal.id != 0) ? gaPal : palTextureFor(c.srcClutKey);
         }
@@ -5793,8 +5802,9 @@ static bool gaExecAliasPass(const GsGpuRenderer::DrawCmd &c)
         glActiveTexture(0x84C0u);
         bt3SetShaderValue(sh, locSrcA, &kSrcUnit, BT3_SHADER_UNIFORM_INT);
         bt3SetShaderValue(sh, locPal, &kPalUnit, BT3_SHADER_UNIFORM_INT);
+        static const bool traceAlias = ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG");
         static int shown = 0;
-        if (shown < 1)
+        if (traceAlias && shown < 1)
         {   ++shown;
             int uA = -9, uP = -9; glGetUniformiv(sh.id, locSrcA, &uA); glGetUniformiv(sh.id, locPal, &uP);
             std::fprintf(stderr, "[gpualias] samplers after set: uSrcA=%d uPal=%d (want 9/10) srcA.id=%u pal.id=%u palw=%d palh=%d\n",
@@ -5828,8 +5838,8 @@ static bool gaExecAliasPass(const GsGpuRenderer::DrawCmd &c)
     {   // PS2X_GPUALIAS_DUMPSTAGE=1: export the view at each stage boundary, once per stage kind
         static const bool s_ds = [](){ const char *v = std::getenv("PS2X_GPUALIAS_DUMPSTAGE"); return v && v[0] && v[0] != '0'; }();
         static int lastStage = -1; static bool done[4] = {false,false,false,false};
-        static unsigned long ncalls = 0; ++ncalls;
-        if (s_ds && ncalls > 100)
+        static unsigned long ncalls = 0;
+        if (s_ds && ++ncalls > 100)
         {
             if (lastStage >= 1 && stage != lastStage && !done[lastStage])
             {
@@ -5842,7 +5852,10 @@ static bool gaExecAliasPass(const GsGpuRenderer::DrawCmd &c)
             lastStage = stage;
         }
     }
-    {   static unsigned long n = 0; static unsigned long byStage[4] = {0,0,0,0}; ++byStage[stage & 3];
+    static const bool traceAlias = ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG");
+    if (traceAlias)
+    {
+        static unsigned long n = 0; static unsigned long byStage[4] = {0,0,0,0}; ++byStage[stage & 3];
         if (++n <= 8 || (n % 4000ul) == 0ul)
             std::fprintf(stderr, "[gpualias] exec #%lu stage=%d x=[%d,%d) xoff=%d | s0=%lu s1=%lu s2=%lu s3=%lu\n",
                          n, stage, rect[0], rect[2], xoff, byStage[0], byStage[1], byStage[2], byStage[3]);
@@ -5925,7 +5938,8 @@ static bool gaExecShaderInit()
         if (g_gaViewTex[0].id == 0 || g_gaViewTex[1].id == 0) { bad = true; return false; }
         bt3SetTextureFilter(g_gaViewTex[0].texture, TEXTURE_FILTER_POINT);
         bt3SetTextureFilter(g_gaViewTex[1].texture, TEXTURE_FILTER_POINT);
-        std::fprintf(stderr, "[gpualias] exec: shader + 2x512x448 view textures ready\n");
+        if (ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG"))
+            std::fprintf(stderr, "[gpualias] exec: shader + 2x512x448 view textures ready\n");
     }
     return !bad && sh.id != 0;
     #undef sh
@@ -5985,7 +5999,8 @@ static bool gaBuildReviewTex(const bt3Texture2D &src, int srcH, int ta0, int ta1
             bt3SetTextureFilter(g_gaViewTex[0].texture, TEXTURE_FILTER_POINT);
             bt3SetTextureFilter(g_gaViewTex[1].texture, TEXTURE_FILTER_POINT);
         }
-        std::fprintf(stderr, "[gpualias] raw review builder ready (prog %u)\n", prog);
+        if (ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG"))
+            std::fprintf(stderr, "[gpualias] raw review builder ready (prog %u)\n", prog);
     }
     flushBatch(__LINE__);   // flush rlgl's pending batch BEFORE touching raw state
     // ---- save every piece of GL state this pass changes ----
@@ -6030,6 +6045,8 @@ static bool gaBuildReviewTex(const bt3Texture2D &src, int srcH, int ta0, int ta1
         glUniform1i(locDbgC, s_rawdbg); }
     glBindVertexArray(myVao);
     glDrawArrays(0x0004u /*GL_TRIANGLES*/, 0, 3);
+    static const bool traceAlias = ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG");
+    if (traceAlias)
     {   // one-shot proof the quad rasterized: read one texel back
         static int nbuild = 0; ++nbuild;
         if (nbuild == 400)
@@ -6470,7 +6487,12 @@ void GsGpuRenderer::recordCmd(const DrawCmd &cmd)
     {   // [gpualias] tag commands recorded for a CT16-view alias pass
         extern int g_recordAliasKind;
         if (g_recordAliasKind) { const_cast<DrawCmd &>(cmd).isAliasPass = true; const_cast<DrawCmd &>(cmd).aliasKind = (uint8_t)g_recordAliasKind; }
-        { static unsigned long tn = 0; if (g_recordAliasKind && ++tn <= 5) std::fprintf(stderr, "[gpualias-tag] #%lu kind=%d\n", tn, g_recordAliasKind); }
+        static const bool traceAlias = ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG");
+        if (traceAlias)
+        {
+            static unsigned long tn = 0;
+            if (g_recordAliasKind && ++tn <= 5) std::fprintf(stderr, "[gpualias-tag] #%lu kind=%d\n", tn, g_recordAliasKind);
+        }
     }
     std::unique_lock<std::mutex> lk(m_mtx, std::defer_lock);
     if (s_recStage <= 0) lk.lock();
@@ -10654,20 +10676,23 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
         }
         if (c.isAliasPass)
         {   // [gpualias] census-only for now: the SW raster + vramBlit still produce the result; log the shapes.
-            static unsigned long n = 0; static unsigned long byKind[4] = {0,0,0,0};
-            ++byKind[c.aliasKind & 3u];
             // [gpualias-log] the per-pass line used to print for EVERY alias pass whenever mode >= 3
             // (the shipped play stack is mode 4): ~440 lines/s, 13 MB per 2-minute fight in the
-            // user's play log. Now opt-in via PS2X_GPUALIAS_LOG=1; default = first 10 + every 2000th.
+            // user's play log. PS2X_GPUALIAS_LOG=1 opts in; the default is off.
             static const int s_gaV = [](){ const char *v = std::getenv("PS2X_GPUALIAS"); return v && v[0] ? std::atoi(v) : 0; }();
-            static const bool s_gaLog = [](){ const char *v = std::getenv("PS2X_GPUALIAS_LOG"); return v && v[0] && v[0] != '0'; }();
-            if (s_gaLog || ++n <= 10 || (n % 2000ul) == 0ul)
+            static const bool traceAlias = ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG");
+            if (traceAlias)
+            {
+                static unsigned long n = 0; static unsigned long byKind[4] = {0,0,0,0};
+                ++n;
+                ++byKind[c.aliasKind & 3u];
                 std::fprintf(stderr, "[gpualias] #%lu kind=%u dest=f%u fbw%u psm=%u fbmsk=%08x rect=(%.0f,%.0f)-(%.0f,%.0f) uv=(%.1f,%.1f)-(%.1f,%.1f) src=(%u,psm%u %dx%d) bm=%02x fix=%02x abe=%d tfx=%u fst=%u rgba=%u,%u,%u,%u | k1=%lu k2=%lu k3=%lu\n",
                              n, c.aliasKind, c.destFbp, c.destFbw, c.destPsm, c.fbmsk, c.dx0, c.dy0, c.dx1, c.dy1,
                              c.su0, c.sv0, c.su1, c.sv1,
                              c.srcTbp0, c.srcPsm, (int)c.srcTexW, (int)c.srcTexH, (unsigned)c.blendMode, (unsigned)c.blendFix, c.abe ? 1 : 0,
                              (unsigned)c.tfx, (unsigned)c.fst, c.r, c.g, c.b, c.a,
                              byKind[1], byKind[2], byKind[3]);
+            }
             {   // [dofmask] the proper kind1: replace the dropped strips with the depth-mask pass
                 static const int s_dofMask = [](){ const char *v = std::getenv("PS2X_DOFMASK"); return v && v[0] ? std::atoi(v) : 0; }();
                 if (s_dofMask == 1 && c.isAliasPass && c.aliasKind == 1u && !c.isTriangle &&
@@ -14138,7 +14163,12 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
                 if (!built || g_gaViewTex[revView].texture.id == 0)
                     goto gaNoFlip;   // could not build: fall back to the normal path
                 tex = g_gaViewTex[revView].texture; vflip = false; fromFbo = false; gaServed = true;   // decoded-path TEXA (baked); gaServed guards the overrides below
-                { static int n2s = 0; if (++n2s == 300) std::fprintf(stderr, "[gpualias] serve check: tex.id=%u (views %u/%u)\n", tex.id, g_gaViewTex[0].texture.id, g_gaViewTex[1].texture.id); }
+                static const bool traceAlias = ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG");
+                if (traceAlias)
+                {
+                    static int n2s = 0;
+                    if (++n2s == 300) std::fprintf(stderr, "[gpualias] serve check: tex.id=%u (views %u/%u)\n", tex.id, g_gaViewTex[0].texture.id, g_gaViewTex[1].texture.id);
+                }
                 static unsigned long n = 0;
                 {   // PS2X_GPUALIAS_DUMP=1: export the view + the f224 source once, for offline content checks
                     static const bool s_gd = [](){ const char *v = std::getenv("PS2X_GPUALIAS_DUMP"); return v && v[0] && v[0] != '0'; }();
@@ -14154,9 +14184,10 @@ static const unsigned g_zpassPsm = [](){ const char *v = std::getenv("PS2X_ZPASS
                         std::fprintf(stderr, "[gpualias] dumped ga_view.png + ga_f224.png\n");
                     }
                 }
-                if (++n <= 6 || (n % 2000ul) == 0ul)
+                static unsigned long traceN = 0;
+                if (traceAlias && (++traceN <= 6 || (traceN % 2000ul) == 0ul))
                     std::fprintf(stderr, "[gpualias] consumer flip #%lu: %dx%d uv=(%.1f,%.1f)-(%.1f,%.1f) dest=f%u tcc=%u ta0=%02x ta1=%02x aem=%d bm=%02x fix=%02x abe=%d tfx=%u\n",
-                                 n, c.srcTexW, c.srcTexH, c.su0, c.sv0, c.su1, c.sv1, c.destFbp,
+                                 traceN, c.srcTexW, c.srcTexH, c.su0, c.sv0, c.su1, c.sv1, c.destFbp,
                                  (unsigned)c.tcc, (unsigned)c.texaTa0, (unsigned)c.texaTa1, c.texaAem ? 1 : 0,
                                  (unsigned)c.blendMode, (unsigned)c.blendFix, c.abe ? 1 : 0, (unsigned)c.tfx);
             }

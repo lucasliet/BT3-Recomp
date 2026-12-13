@@ -1,5 +1,6 @@
 static thread_local int g_subDx0 = 0, g_subDxW = 0;   // [subdecode] decode window of the texture being recorded (0 = whole)
 #include "runtime/ps2_guestprof.h"
+#include "runtime/ps2_diagnostics.h"
 #include "runtime/ps2_texreplace.h"   // [texreplace]
 #include "runtime/ps2x_dueldump.h"    // [dueldump] texture-sample capture (PS2X_DUELDUMP=1)
 #include <map>
@@ -1821,7 +1822,9 @@ void GSRasterizer::drawPrimitive(GS *gs)
             if (gs->m_prim.type == 6u)
                 kind = !tme ? (msk == 0u ? 2 : 0)
                             : ((spsm == 0x30u || spsm == 0x31u || spsm == 0x32u) ? 1 : (spsm == 27u ? 3 : 0));
-            {   // hook census incl. unclassified, to check inventory completeness
+            static const bool traceAlias = ps2x::optInTraceEnabled("PS2X_GPUALIAS_LOG");
+            if (traceAlias)
+            {
                 static unsigned long n = 0;
                 if (++n <= 8 || (n % 4000ul) == 0ul)
                     std::fprintf(stderr, "[gpualias-hook] #%lu kind=%d type=%u tme=%u spsm=0x%x dfbp=%u msk=%08x\n",
