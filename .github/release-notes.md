@@ -8,6 +8,18 @@ opening movie.
 You must build it locally using your own US PS2 ISO (**SLUS-21678**). No `eboot.bin`,
 ISO or extracted game files are included.
 
+### What's new in v0.1.1
+
+- If the stereo device fails to open when the game switches from the opening movie
+  to music, the runtime now retries without discarding queued audio or counting it as played.
+- Sleeping threads now retain a wakeup received while suspended.
+- Routine rendering, audio, disc and synchronization diagnostics are off by default
+  on PS5. Error reporting remains enabled.
+
+We tested two separate PS5 launches through COM vs COM battles. Both music channels
+received audio during the monitored run. Intermittent silence and loading stalls
+remain known issues.
+
 ### Build and install
 
 The PS5 tools require an **x86-64 Linux environment**. Native Linux was tested.
