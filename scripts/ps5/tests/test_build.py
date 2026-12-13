@@ -1,3 +1,5 @@
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +15,15 @@ class BuildTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.iso = Path(directory.name) / "BT3 USA.iso"
         self.iso.write_bytes(b"fixture")
+        self.commands = Path(directory.name) / "bin"
+        self.commands.mkdir()
+        for name in ("uv", "cmake", "ninja", "make", "git", "curl", "unzip", "xz", "bsdtar", "pkg-config", "patch"):
+            command = self.commands / name
+            command.write_text("#!/bin/sh\nexit 0\n")
+            command.chmod(0o700)
+        for name in ("bash", "dirname", "nproc", "uname", "grep", "realpath"):
+            (self.commands / name).symlink_to(shutil.which(name))
+        self.environment = {**os.environ, "PATH": str(self.commands)}
 
     def build(self, *options, ps5_host=None):
         # Given
@@ -23,7 +34,7 @@ class BuildTest(unittest.TestCase):
 
         # When
         result = subprocess.run(
-            ["bash", BUILD, *arguments], capture_output=True, text=True, check=False
+            ["bash", BUILD, *arguments], env=self.environment, capture_output=True, text=True, check=False
         )
 
         # Then
@@ -70,13 +81,24 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("positive integer", result.stderr)
 
+    def test_should_report_missing_build_commands(self):
+        # Given
+        (self.commands / "bsdtar").unlink()
+
+        # When
+        result = self.build("--dry-run")
+
+        # Then
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Missing build commands: bsdtar", result.stderr)
+
     def test_should_reject_a_missing_iso(self):
         # Given
         missing_iso = self.iso.with_name("missing.iso")
 
         # When
         result = subprocess.run(
-            ["bash", BUILD, str(missing_iso)], capture_output=True, text=True, check=False
+            ["bash", BUILD, str(missing_iso)], env=self.environment, capture_output=True, text=True, check=False
         )
 
         # Then
