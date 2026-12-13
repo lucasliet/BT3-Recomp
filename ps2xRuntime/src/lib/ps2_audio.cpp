@@ -419,8 +419,10 @@ void PS2AudioBackend::registerStreamRing(uint32_t base, uint32_t size)
     // The id stays `base >> 14` so it matches every id already in use; only the ADDRESS
     // resolution changes, and only for the tail bytes that used to land in the next bucket.
     m_streamRings[base] = {size, base >> 14};
-    std::fprintf(stderr, "[sndplay] ring stream=%u 0x%x..0x%x (%u bytes)\n",
-                 base >> 14, base, base + size, size);
+    static const bool traceRings = ps2x::optInTraceEnabled("PS2X_SNDDIAG");
+    if (traceRings)
+        std::fprintf(stderr, "[sndplay] ring stream=%u 0x%x..0x%x (%u bytes)\n",
+                     base >> 14, base, base + size, size);
 }
 
 uint32_t PS2AudioBackend::streamIdForAddress(uint32_t iopAddr)
@@ -483,8 +485,7 @@ void PS2AudioBackend::serviceStreams()
     {   // [snddiag] PS2X_SNDDIAG=1: this is the only feeder, once per present. A gap between
         // calls longer than the device's slack (2 chunks) is an underrun by construction, so
         // name the gaps: a crackle that lines up with one is a render-thread stall, not audio.
-        static const bool s_diag = [](){ const char *v = std::getenv("PS2X_SNDDIAG"); return v && v[0] && v[0] != '0'; }();
-        if (s_diag)
+        if (traceService)
         {
             static auto s_t0 = std::chrono::steady_clock::now();
             static auto s_last = s_t0;
@@ -509,8 +510,12 @@ void PS2AudioBackend::serviceStreams()
     constexpr uint32_t kLeftId = 0u, kRightId = 1u, kPairKey = 0xFFFF0000u;
     // [bgmtime] seconds since the backend started servicing, so the pair's lifecycle can be
     // lined up against what is on screen (copyright -> title -> menu).
-    static const auto s_bgmT0 = std::chrono::steady_clock::now();
-    const double tNow = std::chrono::duration<double>(std::chrono::steady_clock::now() - s_bgmT0).count();
+    double tNow = 0;
+    if (traceService)
+    {
+        static const auto s_bgmT0 = std::chrono::steady_clock::now();
+        tNow = std::chrono::duration<double>(std::chrono::steady_clock::now() - s_bgmT0).count();
+    }
     static const bool s_noPair = []() {
         const char *v = std::getenv("PS2X_SNDNOPAIR");
         return v && v[0] && v[0] != '0';
@@ -518,6 +523,8 @@ void PS2AudioBackend::serviceStreams()
     auto itL = m_streams.find(kLeftId);
     auto itR = m_streams.find(kRightId);
     const bool paired = !s_noPair && itL != m_streams.end() && itR != m_streams.end();
+    static const bool s_beat = ps2x::optInTraceEnabled("PS2X_SNDBEAT");
+    if (traceService || s_beat)
     {   // [bgmdiag] Music silent while SFX works is a reported intermittent boot failure, and every
         // way it can happen is invisible from the outside. The pair is RESERVED unconditionally
         // below (ids 0/1 are skipped by the mono path whether or not both sides showed up), so if
@@ -529,7 +536,6 @@ void PS2AudioBackend::serviceStreams()
         static auto tLast = t0;
         static auto tBeat = t0;
         const auto now = std::chrono::steady_clock::now();
-        static const bool s_beat = [](){ const char *v = std::getenv("PS2X_SNDBEAT"); return v && v[0] && v[0] != '0'; }();
         if (s_beat && std::chrono::duration<double>(now - tBeat).count() >= 5.0)
         {   // [bgmbeat] objective "is music actually playing": the device's played counter. Rising
             // = audio is coming out. Flat with a started stream = started but starved.
@@ -549,7 +555,7 @@ void PS2AudioBackend::serviceStreams()
         // warning about it would make the probe noise on every normal boot.
         const bool lone   = hasL != hasR;                                   // one side, forever reserved
         const bool stuck  = hasL && hasR && !itL->second.started;           // pair present, never started
-        if ((lone || stuck) && std::chrono::duration<double>(now - t0).count() > 5.0 &&
+        if (traceService && (lone || stuck) && std::chrono::duration<double>(now - t0).count() > 5.0 &&
             std::chrono::duration<double>(now - tLast).count() >= 5.0)
         {
             tLast = now;
@@ -587,8 +593,9 @@ void PS2AudioBackend::serviceStreams()
         auto pairIt = m_impl->streams.find(kPairKey);
         if (pairIt != m_impl->streams.end() && L.sampleRate != 0u && L.sampleRate != m_impl->pairOpenRate)
         {
-            std::fprintf(stderr, "[sndplay] t=%.1fs pair rate %u -> %u, reopening device\n", tNow,
-                         m_impl->pairOpenRate, L.sampleRate);
+            if (traceService)
+                std::fprintf(stderr, "[sndplay] t=%.1fs pair rate %u -> %u, reopening device\n", tNow,
+                             m_impl->pairOpenRate, L.sampleRate);
             ps2x_audio::closeStream(pairIt->second);
             m_impl->streams.erase(pairIt);
             L.started = R.started = false;
@@ -605,7 +612,8 @@ void PS2AudioBackend::serviceStreams()
                 m_impl->deviceProgress[kRightId] = {};
                 m_impl->pairOpenRate = L.sampleRate;
                 m_impl->pairOpenFailed = false;
-                std::fprintf(stderr, "[sndplay] t=%.1fs opened STEREO PAIR (streams 0+1) rate=%u\n", tNow, L.sampleRate);
+                if (traceService)
+                    std::fprintf(stderr, "[sndplay] t=%.1fs opened STEREO PAIR (streams 0+1) rate=%u\n", tNow, L.sampleRate);
             }
             else if (!m_impl->pairOpenFailed)
             {
@@ -664,8 +672,9 @@ void PS2AudioBackend::serviceStreams()
             {
                 ps2x_audio::playStream(s);
                 L.started = R.started = true;
-                std::fprintf(stderr, "[bgmtime] t=%.1fs pair STARTED with %zu frames (rate=%u)\n", tNow, have, L.sampleRate);
-                if (forced)
+                if (traceService)
+                    std::fprintf(stderr, "[bgmtime] t=%.1fs pair STARTED with %zu frames (rate=%u)\n", tNow, have, L.sampleRate);
+                if (traceService && forced)
                     std::fprintf(stderr, "[sndplay] pair force-start with %zu frames cushion\n", have);
             }
         }
@@ -690,11 +699,14 @@ void PS2AudioBackend::serviceStreams()
             const size_t excess = std::max(L.ring.size(), R.ring.size()) - lo;
             if (L.ring.size() > lo) L.ring.resize(lo);
             else                    R.ring.resize(lo);
-            static std::atomic<uint32_t> rb{0};
-            const uint32_t k = rb.fetch_add(1);
-            if (k < 8u || (k % 100u) == 0u)
-                std::fprintf(stderr, "[sndplay] pair rebalance #%u dropped %zu tail samples (now %zu/%zu)\n",
-                             k + 1u, excess, L.ring.size(), R.ring.size());
+            if (traceService)
+            {
+                static std::atomic<uint32_t> rb{0};
+                const uint32_t k = rb.fetch_add(1);
+                if (k < 8u || (k % 100u) == 0u)
+                    std::fprintf(stderr, "[sndplay] pair rebalance #%u dropped %zu tail samples (now %zu/%zu)\n",
+                                 k + 1u, excess, L.ring.size(), R.ring.size());
+            }
         }
 
         if (L.started)
@@ -734,8 +746,7 @@ void PS2AudioBackend::serviceStreams()
                 R.fed += kStreamChunkFrames;
                 lDev.queued += kStreamChunkFrames;
                 rDev.queued += kStreamChunkFrames;
-                static const bool tracePair = ps2x::optInTraceEnabled("PS2X_SNDDIAG");
-                if (tracePair)
+                if (traceService)
                 {
                     static std::atomic<uint32_t> pf{0};
                     const uint32_t k = pf.fetch_add(1);
@@ -805,7 +816,8 @@ void PS2AudioBackend::serviceStreams()
                     s_sePaired = true; s_sePairIds = {kA, kB};
                     m_impl->deviceProgress[kB] = {}; m_impl->deviceProgress[kB].primingSlots = monoDepth();
                     A.started = false; B.started = false;
-                    std::fprintf(stderr, "[sepair] t=%.1fs rings %u+%u -> one STEREO stream (rate=%u, ring %u lead %zu samples)\n", tNow, kA, kB, A.sampleRate, kA, lead);
+                    if (traceService)
+                        std::fprintf(stderr, "[sepair] t=%.1fs rings %u+%u -> one STEREO stream (rate=%u, ring %u lead %zu samples)\n", tNow, kA, kB, A.sampleRate, kA, lead);
                 }
             }
             if (s_sePaired)
@@ -859,7 +871,8 @@ void PS2AudioBackend::serviceStreams()
                     s_sePaired = false; s_sePairIds.clear();
                     A.started = m_impl->streams.find(kA) != m_impl->streams.end();   // its mono device stream is still open and running
                     B.started = false; B.fed = 0;
-                    std::fprintf(stderr, "[sepair] t=%.1fs rings %u+%u pair closed\n", tNow, kA, kB);
+                    if (traceService)
+                        std::fprintf(stderr, "[sepair] t=%.1fs rings %u+%u pair closed\n", tNow, kA, kB);
                 }
             }
         }
@@ -904,8 +917,9 @@ void PS2AudioBackend::serviceStreams()
             st.opened = true;
             m_impl->deviceProgress[id] = {};
             m_impl->deviceProgress[id].primingSlots = depth;   // every sub-buffer starts empty
-            std::fprintf(stderr, "[sndplay] opened stream=%u rate=%u channels=%u chunk=%zu x%u\n",
-                         id, st.sampleRate, s_channels, chunkFrames, depth);
+            if (traceService)
+                std::fprintf(stderr, "[sndplay] opened stream=%u rate=%u channels=%u chunk=%zu x%u\n",
+                             id, st.sampleRate, s_channels, chunkFrames, depth);
         }
         const ps2x_audio::Stream s = m_impl->streams[id];
 
@@ -936,11 +950,14 @@ void PS2AudioBackend::serviceStreams()
         {
             const size_t chunk = chunkFrames * s_channels;
             const size_t padded = ((st.ring.size() + chunk - 1u) / chunk) * chunk;
-            static std::atomic<uint32_t> p{0};
-            const uint32_t k = p.fetch_add(1);
-            if (k < 8u || (k % 100u) == 0u)
-                std::fprintf(stderr, "[sndplay] stream=%u one-shot complete: %zu -> %zu samples\n",
-                             id, st.ring.size(), padded);
+            if (traceService)
+            {
+                static std::atomic<uint32_t> p{0};
+                const uint32_t k = p.fetch_add(1);
+                if (k < 8u || (k % 100u) == 0u)
+                    std::fprintf(stderr, "[sndplay] stream=%u one-shot complete: %zu -> %zu samples\n",
+                                 id, st.ring.size(), padded);
+            }
             st.ring.resize(padded, 0);
         }
 
@@ -972,7 +989,7 @@ void PS2AudioBackend::serviceStreams()
                 continue;
             ps2x_audio::playStream(s);
             st.started = true;
-            if (st.forceStart)
+            if (traceService && st.forceStart)
                 std::fprintf(stderr, "[sndplay] stream=%u force-start with %zu samples cushion\n",
                              id, st.ring.size());
         }
@@ -1020,8 +1037,7 @@ void PS2AudioBackend::serviceStreams()
             st.ring.erase(st.ring.begin(), st.ring.begin() + static_cast<long>(chunk));
             st.fed += chunk;
             dev.queued += chunk;
-            static const bool traceFeed = ps2x::optInTraceEnabled("PS2X_SNDDIAG");
-            if (traceFeed)
+            if (traceService)
             {
                 static std::atomic<uint32_t> f{0};
                 const uint32_t k = f.fetch_add(1);
