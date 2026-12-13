@@ -9,6 +9,7 @@
 #include "Common.h"
 #include "CD.h"
 #include "MPEG.h"
+#include "runtime/ps2_diagnostics.h"
 
 std::atomic<uint64_t> g_cdLoadReads{0}, g_cdLoadBytes{0};
 std::atomic<uint64_t> g_cdReadSerial{0};   // [cdedge3] every sceCdRead ever issued (never reset): "a read happened after X" for the CD state guard
@@ -111,11 +112,18 @@ namespace ps2_stubs
         const uint32_t a0 = getRegU32(ctx, 4); // usually lbn
         const uint32_t a1 = getRegU32(ctx, 5); // usually sector count
         const uint32_t a2 = getRegU32(ctx, 6); // usually destination buffer
-        g_cdLoadReads.fetch_add(1u, std::memory_order_relaxed); g_cdLoadBytes.fetch_add((uint64_t)a1 * kCdSectorSize, std::memory_order_relaxed);   // [cdload]
+        static const bool traceLoad = ps2x::optInTraceEnabled("PS2X_CDLOAD");   // [cdload]
+        if (traceLoad)
+        {
+            g_cdLoadReads.fetch_add(1u, std::memory_order_relaxed);
+            g_cdLoadBytes.fetch_add((uint64_t)a1 * kCdSectorSize, std::memory_order_relaxed);
+        }
         {   // [cdedge3]
             const uint64_t ser = g_cdReadSerial.fetch_add(1u, std::memory_order_relaxed) + 1u;
             std::lock_guard<std::mutex> lk(g_cdRecentMtx); g_cdRecent[g_cdRecentIdx++ % 32u] = CdReadRec{ a2 & PS2_RAM_MASK, ser };
         }
+        static const bool traceRead = ps2x::optInTraceEnabled("PS2X_CDREAD_LOG");
+        if (traceRead)
         {
             static std::atomic<uint32_t> s_cdrd{0};
             // One fprintf per line: the << chain interleaved with other threads' output on the console log.
@@ -230,6 +238,8 @@ namespace ps2_stubs
                                  selected.lbn, selected.sectors, d0, d1, getRegU32(ctx, 31));
             }
         }
+        static const bool traceReads = ps2x::optInTraceEnabled("PS2X_CDREAD_LOG");
+        if (traceReads)
         {   // [cdreadlog] every read that landed: destination range + which argument layout, so a late/misplaced read
             // can be matched against a corrupted object (loader wild-jump hunt). First 6000 only.
             static std::atomic<uint32_t> s_cl{0};

@@ -1,5 +1,6 @@
 #include "Common.h"
 #include "RPC.h"
+#include "runtime/ps2_diagnostics.h"
 
 extern Ps2ArmedAtomic<uint32_t> g_ps2WatchLo;   // [tracearm] (Common.h pulls in ps2_runtime.h)
 extern Ps2ArmedAtomic<uint32_t> g_ps2WatchHi;
@@ -1633,6 +1634,8 @@ namespace ps2_syscalls
         uint32_t clientPtr = getRegU32(ctx, 4);
         uint32_t rpcNum = getRegU32(ctx, 5);
         uint32_t mode = getRegU32(ctx, 6);
+        static const bool traceRpc = ps2x::optInTraceEnabled("PS2X_RPCLOG");
+        if (traceRpc)
         {
             static std::atomic<uint32_t> s_rpcDbg{0};
             uint32_t sidLog = 0;
